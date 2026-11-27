@@ -7,7 +7,10 @@ const PASTA_PUBLICA = fileURLToPath(new URL('./public/', import.meta.url));
 
 // Expõe ao navegador apenas a configuração necessária (lida do .env).
 app.get('/config.js', (req, res) => {
-  const config = { sheetCsvUrl: process.env.SHEET_CSV_URL ?? '' };
+  const config = {
+    sheetCsvUrl: process.env.SHEET_CSV_URL ?? '',
+    oficinasCsvUrl: process.env.OFICINAS_CSV_URL ?? '',
+  };
 
   res.type('application/javascript');
   res.set('Cache-Control', 'no-store');

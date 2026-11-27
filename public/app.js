@@ -18,10 +18,18 @@
    */
 
   /**
+   * @typedef {object} EscalaNotas
+   * @property {number} min
+   * @property {number} max
+   */
+
+  /**
    * @typedef {object} Avaliacao
    * @property {number | 'geral'} id
    * @property {string} nome
+   * @property {number} participantes
    * @property {number[]} notas
+   * @property {Record<string, number[]>} notasPorCriterio
    */
 
   /**
@@ -31,65 +39,137 @@
    * @property {string} texto
    */
 
-  // Cores das notas 1 a 5
+  const CRITERIO_TODOS = 'Todos os critérios';
+
+  // Cores-base da escala de notas (do menor para o maior valor)
   const CORES_NOTAS = ['var(--red)', 'var(--orange)', 'var(--yellow)', 'var(--green)', 'var(--cyan)'];
 
+  const FALLBACK_HEX_CORES = {
+    'var(--red)': '#ff383c',
+    'var(--orange)': '#ff8d28',
+    'var(--yellow)': '#ffcc00',
+    'var(--green)': '#34c759',
+    'var(--cyan)': '#00c0e8',
+  };
+
+  /**
+   * Converte uma cor hexadecimal (#rgb ou #rrggbb) em [r, g, b].
+   * @param {string} hex
+   * @returns {[number, number, number]}
+   */
+  function hexParaRgb(hex) {
+    const limpo = hex.replace('#', '').trim();
+    const expandido =
+      limpo.length === 3
+        ? limpo
+            .split('')
+            .map((c) => c + c)
+            .join('')
+        : limpo;
+    const inteiro = Number.parseInt(expandido, 16);
+    return [(inteiro >> 16) & 255, (inteiro >> 8) & 255, inteiro & 255];
+  }
+
+  /**
+   * Resolve cada entrada de `CORES_NOTAS` para RGB, lendo as variáveis CSS quando disponíveis.
+   * @returns {Array<[number, number, number]>}
+   */
+  function obterParadasRgbNotas() {
+    let estiloRaiz = null;
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function' && document?.documentElement) {
+      try {
+        estiloRaiz = window.getComputedStyle(document.documentElement);
+      } catch {
+        estiloRaiz = null;
+      }
+    }
+
+    return CORES_NOTAS.map((cor) => {
+      const matchVar = cor.match(/^var\((--[a-zA-Z0-9_-]+)\)$/);
+      let hex = FALLBACK_HEX_CORES[cor] || '#00c0e8';
+      if (matchVar && estiloRaiz) {
+        const valorCss = estiloRaiz.getPropertyValue(matchVar[1]).trim();
+        if (valorCss.startsWith('#')) hex = valorCss;
+      } else if (cor.startsWith('#')) {
+        hex = cor;
+      }
+      return hexParaRgb(hex);
+    });
+  }
+
+  /**
+   * Gera `quantidade` cores interpolando linearmente a paleta `CORES_NOTAS`.
+   * Para escala de 5 pontos, preserva exatamente as variáveis originais de `CORES_NOTAS`.
+   *
+   * @param {number} quantidade
+   * @returns {string[]}
+   */
+  function gerarCoresEscala(quantidade) {
+    if (quantidade <= 0) return [];
+    if (quantidade === 1) return [CORES_NOTAS[CORES_NOTAS.length - 1]];
+    if (quantidade === CORES_NOTAS.length) return [...CORES_NOTAS];
+
+    const paradas = obterParadasRgbNotas();
+    const ultimoIndice = paradas.length - 1;
+
+    return Array.from({ length: quantidade }, (_, i) => {
+      const t = i / (quantidade - 1);
+      const posicao = t * ultimoIndice;
+      const idxBase = Math.min(Math.floor(posicao), ultimoIndice - 1);
+      const fracao = posicao - idxBase;
+
+      if (fracao === 0) return CORES_NOTAS[idxBase];
+      if (posicao >= ultimoIndice) return CORES_NOTAS[ultimoIndice];
+
+      const [r1, g1, b1] = paradas[idxBase];
+      const [r2, g2, b2] = paradas[idxBase + 1];
+      const r = Math.round(r1 + (r2 - r1) * fracao);
+      const g = Math.round(g1 + (g2 - g1) * fracao);
+      const b = Math.round(b1 + (b2 - b1) * fracao);
+      return `rgb(${r}, ${g}, ${b})`;
+    });
+  }
+
+  // Estado inicial vazio/zerado exibido apenas enquanto a planilha está carregando (sem oficinas fictícias)
   const dadosDashboardPadrao = (() => {
+    /** @type {EscalaNotas} */
+    const escala = { min: 1, max: 5 };
+    const notasVazias = [0, 0, 0, 0, 0];
+
     /** @type {Resumo} */
     const resumo = {
-      participantes: 15,
-      oficinas: 4,
-      assiduidade: '50%',
+      participantes: 0,
+      oficinas: 0,
+      assiduidade: '0%',
     };
 
     /** @type {OrigemParticipante[]} */
     const origemParticipantes = [
-      { label: 'WhatsApp', valor: 10, cor: 'var(--green)' },
-      { label: 'Instagram', valor: 3, cor: 'var(--indigo)' },
-      { label: 'Indicação', valor: 2, cor: 'var(--mint)' },
-      { label: 'Outros', valor: 1, cor: 'var(--pink)' },
+      { label: 'WhatsApp', valor: 0, cor: 'var(--green)' },
+      { label: 'Instagram', valor: 0, cor: 'var(--indigo)' },
+      { label: 'Indicação', valor: 0, cor: 'var(--mint)' },
+      { label: 'Outros', valor: 0, cor: 'var(--pink)' },
     ];
-
-    // notas = quantidade de pessoas que deram nota 1, 2, 3, 4 e 5
-    /** @type {Avaliacao[]} */
-    const oficinas = [
-      { id: 1, nome: 'Oficina 1 - Tema ABC', notas: [2, 1, 0, 0, 3] },
-      { id: 2, nome: 'Oficina 2 - Tema DEF', notas: [1, 1, 1, 0, 2] },
-      { id: 3, nome: 'Oficina 3 - Tema GHI', notas: [1, 0, 1, 1, 2] },
-      { id: 4, nome: 'Oficina 4 - Tema JKL', notas: [1, 1, 0, 0, 3] },
-    ];
-
-    // "Notas gerais" = soma de todas as oficinas
-    const notasGerais = oficinas.reduce(
-      (acc, o) => acc.map((v, i) => v + o.notas[i]),
-      [0, 0, 0, 0, 0]
-    );
 
     /** @type {Avaliacao[]} */
     const filtrosAvaliacao = [
-      { id: 'geral', nome: 'Notas gerais', notas: notasGerais },
-      ...oficinas,
-    ];
-
-    const lorem =
-      'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.';
-
-    /** @type {Comentario[]} */
-    const comentarios = [
-      { id: '01', oficina: 1, texto: lorem },
-      { id: '12', oficina: 2, texto: lorem },
-      { id: '12', oficina: 3, texto: lorem },
-      { id: '15', oficina: 4, texto: lorem },
-      { id: '07', oficina: 1, texto: lorem },
-      { id: '09', oficina: 2, texto: lorem },
+      {
+        id: 'geral',
+        nome: 'Notas gerais',
+        participantes: 0,
+        notas: [...notasVazias],
+        notasPorCriterio: { [CRITERIO_TODOS]: [...notasVazias] },
+      },
     ];
 
     return {
       resumo,
       origemParticipantes,
-      oficinas,
+      oficinas: /** @type {Avaliacao[]} */ ([]),
+      criterios: /** @type {string[]} */ ([]),
+      escala,
       filtrosAvaliacao,
-      comentarios,
+      comentarios: /** @type {Comentario[]} */ ([]),
     };
   })();
 
@@ -137,7 +217,7 @@
    * @property {string} cor
    */
 
-  // Faixas do "Frame 323" do Figma (escala de 0 a 10)
+  // Faixas do "Frame 323" do Figma (escala normalizada de 0 a 10)
   const NIVEIS = [
     { min: 9, rotulo: 'Muito bom', cor: 'rgba(0, 192, 232, 0.6)' },
     { min: 7, rotulo: 'Bom', cor: 'rgba(52, 199, 89, 0.6)' },
@@ -147,24 +227,27 @@
   ];
 
   /**
-   * @param {number[]} notas Quantidade de notas 1, 2, 3, 4 e 5.
+   * Calcula média, moda e mediana para qualquer escala inteira contínua (nota = min + índice).
+   *
+   * @param {number[]} notas Contagem de avaliações para cada ponto da escala.
+   * @param {number} [min=1] Menor nota da escala.
    * @returns {Estatisticas}
    */
-  function calcularEstatisticas(notas) {
+  function calcularEstatisticas(notas, min = 1) {
     const total = notas.reduce((a, b) => a + b, 0);
     if (total === 0) return { media: null, moda: null, mediana: null };
 
-    const soma = notas.reduce((acc, qtd, i) => acc + qtd * (i + 1), 0);
+    const soma = notas.reduce((acc, qtd, i) => acc + qtd * (min + i), 0);
     const media = soma / total;
 
     const maior = Math.max(...notas);
-    const moda = notas.indexOf(maior) + 1;
+    const moda = min + notas.indexOf(maior);
 
     const notaNaPosicao = (pos) => {
       let acumulado = 0;
       for (let i = 0; i < notas.length; i++) {
         acumulado += notas[i];
-        if (acumulado >= pos) return i + 1;
+        if (acumulado >= pos) return min + i;
       }
       return null;
     };
@@ -178,13 +261,17 @@
   }
 
   /**
-   * Converte a média (1 a 5) para a escala de 0 a 10.
+   * Normaliza a média da escala [min, max] para [0, 10] via ((media - min) / (max - min)) * 10.
+   *
    * @param {number | null} media
+   * @param {number} [min=1]
+   * @param {number} [max=5]
    * @returns {Nivel}
    */
-  function obterNivel(media) {
+  function obterNivel(media, min = 1, max = 5) {
     if (media == null) return { valor: null, rotulo: 'Sem dados', cor: 'var(--bg-grouped)' };
-    const valor = media * 2;
+    const bruto = max <= min ? 10 : ((media - min) / (max - min)) * 10;
+    const valor = Math.min(10, Math.max(0, bruto));
     const faixa = NIVEIS.find((f) => valor >= f.min);
     return { valor, ...(faixa ?? NIVEIS[NIVEIS.length - 1]) };
   }
@@ -203,14 +290,22 @@
    */
 
   /**
+   * @typedef {object} DadosTabelaBruta
+   * @property {string[]} cabecalhos
+   * @property {Registro[]} registros
+   */
+
+  /**
    * @typedef {object} DadosForms
    * @property {Resumo} resumo
    * @property {OrigemParticipante[]} origemParticipantes
+   * @property {string[]} criterios
+   * @property {EscalaNotas} escala
    * @property {Avaliacao[]} filtrosAvaliacao
    * @property {Comentario[]} comentarios
    */
 
-  const CACHE_KEY_PREFIX = 'ufc-comunidade:forms-cache:';
+  const CACHE_KEY_PREFIX = 'ufc-comunidade:forms-cache:v2:';
   const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutos
 
   const CORES_ORIGEM = {
@@ -220,15 +315,12 @@
     Outros: 'var(--pink)',
   };
 
-  const OFICINAS_PADRAO = [
-    { id: 1, nome: 'Oficina 1 - Tema ABC' },
-    { id: 2, nome: 'Oficina 2 - Tema DEF' },
-    { id: 3, nome: 'Oficina 3 - Tema GHI' },
-    { id: 4, nome: 'Oficina 4 - Tema JKL' },
-  ];
+  // Palavras que desqualificam um cabeçalho numérico como critério (comparadas como palavras inteiras)
+  const PALAVRAS_IGNORADAS_CRITERIO_REGEX =
+    /(?:^|[^a-zA-ZÀ-ÿ])(idade|matrícula|matricula|telefone|cpf|e-mail|email)(?:$|[^a-zA-ZÀ-ÿ])/i;
 
-  function obterCacheKey(urls) {
-    return `${CACHE_KEY_PREFIX}${urls.join('|')}`;
+  function obterCacheKey(urls, oficinasCsvUrl = '') {
+    return `${CACHE_KEY_PREFIX}${urls.join('|')}::${oficinasCsvUrl}`;
   }
 
   /** @returns {DadosForms | null} */
@@ -238,7 +330,12 @@
       if (!salvo) return null;
 
       const payload = JSON.parse(salvo);
-      if (Date.now() - payload.timestamp > CACHE_TTL_MS) {
+      if (
+        !payload ||
+        Date.now() - payload.timestamp > CACHE_TTL_MS ||
+        !payload.dados?.escala ||
+        !Array.isArray(payload.dados?.criterios)
+      ) {
         window.sessionStorage.removeItem(chave);
         return null;
       }
@@ -264,8 +361,10 @@
   }
 
   /**
+   * Faz o parse de um CSV respeitando aspas escapadas e quebras de linha internas.
+   *
    * @param {string} csvText
-   * @returns {Registro[]}
+   * @returns {DadosTabelaBruta}
    */
   function parseCSV(csvText) {
     const linhas = [];
@@ -301,16 +400,40 @@
       if (linhaAtual.some((c) => c !== '')) linhas.push(linhaAtual);
     }
 
-    if (linhas.length <= 1) return [];
+    if (linhas.length === 0) return { cabecalhos: [], registros: [] };
 
     const cabecalhos = linhas[0];
-    return linhas.slice(1).map((valores, idx) => {
+    if (linhas.length === 1) return { cabecalhos, registros: [] };
+
+    const registros = linhas.slice(1).map((valores, idx) => {
       const obj = { _linha: idx + 1 };
       cabecalhos.forEach((col, i) => {
         obj[col] = valores[i] ?? '';
       });
       return obj;
     });
+
+    return { cabecalhos, registros };
+  }
+
+  /**
+   * Localiza o nome de uma coluna nos cabeçalhos usando correspondência exata primeiro e parcial depois.
+   *
+   * @param {string[]} cabecalhos
+   * @param {string[]} exatas
+   * @param {string[]} [parciais]
+   * @returns {string | null}
+   */
+  function encontrarColuna(cabecalhos, exatas, parciais = []) {
+    for (const alvo of exatas) {
+      const achada = cabecalhos.find((c) => c.trim().toLowerCase() === alvo.toLowerCase());
+      if (achada !== undefined) return achada;
+    }
+    for (const alvo of parciais) {
+      const achada = cabecalhos.find((c) => c.toLowerCase().includes(alvo.toLowerCase()));
+      if (achada !== undefined) return achada;
+    }
+    return null;
   }
 
   /**
@@ -319,7 +442,7 @@
    * @returns {string}
    */
   function obterValorPorPalavraChave(registro, palavrasChave) {
-    const chaves = Object.keys(registro);
+    const chaves = Object.keys(registro).filter((k) => !k.startsWith('_'));
 
     for (const palavra of palavrasChave) {
       const exata = chaves.find((k) => k.trim().toLowerCase() === palavra.toLowerCase());
@@ -334,18 +457,252 @@
     return '';
   }
 
-  function identificarOficinaId(textoOficina, nomeAba = '') {
-    const alvo = `${textoOficina} ${nomeAba}`;
-    const match = alvo.match(/oficina\s*(\d+)/i) || alvo.match(/^(\d+)/);
-    if (match) return Number(match[1]);
-    return 1;
+  /**
+   * Extrai o número explícito quando o nome contém "Oficina N".
+   * Retorna `null` caso não haja número explícito (nunca usa 1 como fallback).
+   *
+   * @param {string} textoOficina
+   * @returns {number | null}
+   */
+  function extrairNumeroOficina(textoOficina) {
+    const match = textoOficina.match(/\boficina\s*(\d+)/i);
+    if (!match) return null;
+    const numero = Number(match[1]);
+    return Number.isInteger(numero) && numero > 0 ? numero : null;
+  }
+
+  /**
+   * Extrai o rótulo exibido para uma coluna de critério.
+   * No formato de grade do Google Forms ("Pergunta [Item]"), retorna apenas "Item".
+   *
+   * @param {string} cabecalho
+   * @returns {string}
+   */
+  function extrairNomeCriterio(cabecalho) {
+    const limpo = cabecalho.trim();
+    const matchGrade = limpo.match(/^.+?\[([^\[\]]+)\]\s*$/);
+    if (matchGrade && matchGrade[1].trim() !== '') {
+      return matchGrade[1].trim();
+    }
+    return limpo;
+  }
+
+  /**
+   * Verifica se uma string não vazia representa um número inteiro válido.
+   * @param {string} texto
+   * @returns {boolean}
+   */
+  function ehInteiroValido(texto) {
+    return /^-?\d+$/.test(texto) && Number.isSafeInteger(Number(texto));
+  }
+
+  /**
+   * Identifica as colunas conhecidas da planilha (que não são critérios de nota).
+   * @param {string[]} cabecalhos
+   */
+  function mapearColunasConhecidas(cabecalhos) {
+    const dataHora = encontrarColuna(
+      cabecalhos,
+      ['carimbo de data/hora', 'data/hora', 'timestamp', 'data'],
+      ['carimbo de data', 'data/hora', 'timestamp']
+    );
+    const origem = encontrarColuna(
+      cabecalhos,
+      ['como conheceu o projeto?', 'como conheceu', 'origem'],
+      ['como conheceu', 'conheceu o projeto', 'origem']
+    );
+    const oficina = encontrarColuna(
+      cabecalhos,
+      ['qual oficina você está avaliando?', 'qual oficina voce esta avaliando?', 'oficina', 'oficina avaliada', 'tema'],
+      ['qual oficina', 'oficina avaliada', 'tema da oficina']
+    );
+    const comentario = encontrarColuna(
+      cabecalhos,
+      ['comentário', 'comentario', 'comentários', 'comentarios', 'sugestão', 'sugestao', 'feedback'],
+      ['comentário', 'comentario', 'sugestão', 'sugestao', 'feedback']
+    );
+    const nome = encontrarColuna(
+      cabecalhos,
+      ['nome', 'nome completo', 'participante', 'qual seu nome? por favor, escreva sem acentos.'],
+      ['qual seu nome', 'seu nome', 'nome completo', 'nome do participante']
+    );
+
+    const conjunto = new Set([dataHora, origem, oficina, comentario, nome].filter(Boolean));
+    return { dataHora, origem, oficina, comentario, nome, conjunto };
+  }
+
+  /**
+   * Verifica se o cabeçalho deve ser ignorado na detecção automática de critérios.
+   *
+   * @param {string} cabecalho
+   * @param {Set<string>} colunasConhecidas
+   * @returns {boolean}
+   */
+  function deveIgnorarColunaComoCriterio(cabecalho, colunasConhecidas) {
+    const limpo = cabecalho.trim();
+    if (!limpo || limpo.startsWith('_')) return true;
+    if (colunasConhecidas.has(cabecalho)) return true;
+
+    const minusculo = limpo.toLowerCase();
+    const padroesConhecidos = [
+      'carimbo de data',
+      'data/hora',
+      'timestamp',
+      'como conheceu',
+      'qual oficina',
+      'oficina avaliada',
+      'comentário',
+      'comentario',
+      'sugestão',
+      'sugestao',
+      'feedback',
+      'qual seu nome',
+      'nome completo',
+      'nome do participante',
+    ];
+    if (
+      ['data', 'nome', 'oficina', 'origem'].includes(minusculo) ||
+      padroesConhecidos.some((p) => minusculo.includes(p))
+    ) {
+      return true;
+    }
+
+    return PALAVRAS_IGNORADAS_CRITERIO_REGEX.test(limpo);
+  }
+
+  /**
+   * Detecta dinamicamente todas as colunas de critério e a escala global [min, max].
+   *
+   * @param {string[]} cabecalhos
+   * @param {Registro[]} registros
+   * @param {Set<string>} colunasConhecidas
+   * @returns {{ colunasCriterio: Array<{ coluna: string, nome: string }>, escala: EscalaNotas }}
+   */
+  function detectarCriteriosEEscala(cabecalhos, registros, colunasConhecidas) {
+    /** @type {Array<{ coluna: string, nome: string }>} */
+    const colunasCriterio = [];
+    const nomesUsados = new Set([CRITERIO_TODOS]);
+    let menorNota = Infinity;
+    let maiorNota = -Infinity;
+
+    for (const coluna of cabecalhos) {
+      if (deveIgnorarColunaComoCriterio(coluna, colunasConhecidas)) continue;
+
+      let preenchidos = 0;
+      let todosInteiros = true;
+      let minColuna = Infinity;
+      let maxColuna = -Infinity;
+
+      for (const reg of registros) {
+        const valorTexto = String(reg[coluna] ?? '').trim();
+        if (valorTexto === '') continue;
+
+        if (!ehInteiroValido(valorTexto)) {
+          todosInteiros = false;
+          break;
+        }
+
+        const numero = Number(valorTexto);
+        preenchidos++;
+        if (numero < minColuna) minColuna = numero;
+        if (numero > maxColuna) maxColuna = numero;
+      }
+
+      if (todosInteiros && preenchidos >= 1) {
+        const nomeBase = extrairNomeCriterio(coluna);
+        let nomeFinal = nomeBase;
+        let sufixo = 2;
+        while (nomesUsados.has(nomeFinal)) {
+          nomeFinal = `${nomeBase} (${sufixo++})`;
+        }
+        nomesUsados.add(nomeFinal);
+
+        colunasCriterio.push({ coluna, nome: nomeFinal });
+        if (minColuna < menorNota) menorNota = minColuna;
+        if (maxColuna > maiorNota) maiorNota = maxColuna;
+      }
+    }
+
+    const escala =
+      menorNota !== Infinity && maiorNota !== -Infinity
+        ? { min: menorNota, max: maiorNota }
+        : { min: 1, max: 5 };
+
+    return { colunasCriterio, escala };
+  }
+
+  /**
+   * Constrói o mapa de oficinas distintas atribuindo IDs explícitos ("Oficina N")
+   * primeiro e IDs sequenciais sem colisão para as demais, em ordem de primeira aparição.
+   *
+   * @param {string[]} nomesEmOrdem
+   * @param {string[]} nomesCriterios
+   * @param {number} tamanhoEscala
+   */
+  function construirMapaOficinas(nomesEmOrdem, nomesCriterios, tamanhoEscala) {
+    const nomesDistintos = [];
+    const vistos = new Set();
+
+    for (const bruto of nomesEmOrdem) {
+      const limpo = bruto.trim();
+      if (!limpo || vistos.has(limpo)) continue;
+      vistos.add(limpo);
+      nomesDistintos.push(limpo);
+    }
+
+    /** @type {Map<string, number>} */
+    const idsPorNome = new Map();
+    const idsUsados = new Set();
+
+    // Passo 1: reserva os números explícitos de "Oficina N"
+    for (const nome of nomesDistintos) {
+      const explicito = extrairNumeroOficina(nome);
+      if (explicito !== null && !idsUsados.has(explicito)) {
+        idsPorNome.set(nome, explicito);
+        idsUsados.add(explicito);
+      }
+    }
+
+    // Passo 2: atribui IDs sequenciais estáveis sem colidir com números já existentes
+    let proximoId = 1;
+    for (const nome of nomesDistintos) {
+      if (idsPorNome.has(nome)) continue;
+      while (idsUsados.has(proximoId)) {
+        proximoId++;
+      }
+      idsPorNome.set(nome, proximoId);
+      idsUsados.add(proximoId);
+      proximoId++;
+    }
+
+    const criarNotasZeradasPorCriterio = () => {
+      /** @type {Record<string, number[]>} */
+      const mapa = { [CRITERIO_TODOS]: Array(tamanhoEscala).fill(0) };
+      for (const c of nomesCriterios) {
+        mapa[c] = Array(tamanhoEscala).fill(0);
+      }
+      return mapa;
+    };
+
+    const mapaOficinas = new Map();
+    for (const nome of nomesDistintos) {
+      mapaOficinas.set(nome, {
+        id: /** @type {number} */ (idsPorNome.get(nome)),
+        nome,
+        respostas: 0,
+        participantesSet: new Set(),
+        notasPorCriterio: criarNotasZeradasPorCriterio(),
+      });
+    }
+
+    return mapaOficinas;
   }
 
   /**
    * @param {string[]} urls
-   * @returns {Promise<Registro[]>}
+   * @returns {Promise<DadosTabelaBruta>}
    */
-  async function tentarBuscarRegistros(urls) {
+  async function tentarBuscarTabela(urls) {
     let ultimoErro = null;
 
     for (const url of urls) {
@@ -371,8 +728,19 @@
           );
         }
 
-        const registros = texto.startsWith('[') ? JSON.parse(texto) : parseCSV(texto);
-        return registros;
+        if (texto.startsWith('[')) {
+          /** @type {Registro[]} */
+          const registros = JSON.parse(texto);
+          const cabecalhosSet = new Set();
+          for (const reg of registros) {
+            for (const chave of Object.keys(reg)) {
+              if (!chave.startsWith('_')) cabecalhosSet.add(chave);
+            }
+          }
+          return { cabecalhos: Array.from(cabecalhosSet), registros };
+        }
+
+        return parseCSV(texto);
       } catch (err) {
         const erro = err instanceof Error ? err : new Error(String(err));
         console.warn(`Tentativa falhou na URL (${url}):`, erro.message);
@@ -384,16 +752,44 @@
   }
 
   /**
+   * Busca opcionalmente uma aba de configuração contendo a coluna "Oficina".
+   * Qualquer falha é ignorada para que o painel siga normalmente com as respostas.
+   *
+   * @param {string} [oficinasCsvUrl]
+   * @returns {Promise<string[]>}
+   */
+  async function buscarOficinasConfiguradas(oficinasCsvUrl) {
+    if (!oficinasCsvUrl || !oficinasCsvUrl.trim()) return [];
+
+    try {
+      const { cabecalhos, registros } = await tentarBuscarTabela([oficinasCsvUrl.trim()]);
+      const colOficina =
+        encontrarColuna(cabecalhos, ['oficina', 'nome da oficina', 'oficinas'], ['oficina']) ??
+        cabecalhos[0] ??
+        null;
+      if (!colOficina) return [];
+
+      return registros
+        .map((r) => String(r[colOficina] ?? '').trim())
+        .filter(Boolean);
+    } catch (erro) {
+      console.warn('Não foi possível ler OFICINAS_CSV_URL; seguindo apenas com as respostas:', erro);
+      return [];
+    }
+  }
+
+  /**
    * Busca as respostas do Google Forms (CSV publicado do Sheets ou JSON),
-   * consolida os indicadores do painel e guarda o resultado em cache na sessão.
+   * detecta dinamicamente oficinas, critérios e escala, e salva o resultado em cache na sessão.
    *
    * @param {string | string[]} urls
    * @param {boolean} [ignorarCache]
+   * @param {string} [oficinasCsvUrl]
    * @returns {Promise<DadosForms>}
    */
-  async function buscarDadosDoForms(urls, ignorarCache = false) {
+  async function buscarDadosDoForms(urls, ignorarCache = false, oficinasCsvUrl = '') {
     const listaUrls = Array.isArray(urls) ? urls : [urls];
-    const chaveCache = obterCacheKey(listaUrls);
+    const chaveCache = obterCacheKey(listaUrls, oficinasCsvUrl);
 
     if (!ignorarCache) {
       const dadosEmCache = lerCache(chaveCache);
@@ -402,7 +798,38 @@
       }
     }
 
-    const registros = await tentarBuscarRegistros(listaUrls);
+    const [{ cabecalhos, registros }, oficinasConfiguradas] = await Promise.all([
+      tentarBuscarTabela(listaUrls),
+      buscarOficinasConfiguradas(oficinasCsvUrl),
+    ]);
+
+    const colunasConhecidas = mapearColunasConhecidas(cabecalhos);
+    const { colunasCriterio, escala } = detectarCriteriosEEscala(
+      cabecalhos,
+      registros,
+      colunasConhecidas.conjunto
+    );
+    const nomesCriterios = colunasCriterio.map((c) => c.nome);
+    const tamanhoEscala = Math.max(1, escala.max - escala.min + 1);
+
+    const obterOficinaDoRegistro = (reg) => {
+      if (colunasConhecidas.oficina) {
+        return String(reg[colunasConhecidas.oficina] ?? '').trim();
+      }
+      return obterValorPorPalavraChave(reg, [
+        'Qual oficina você está avaliando?',
+        'qual oficina',
+        'oficina avaliada',
+        'tema da oficina',
+      ]).trim();
+    };
+
+    const nomesOficinasRespostas = registros.map(obterOficinaDoRegistro).filter(Boolean);
+    const mapaOficinas = construirMapaOficinas(
+      [...oficinasConfiguradas, ...nomesOficinasRespostas],
+      nomesCriterios,
+      tamanhoEscala
+    );
 
     const contagemOrigem = {
       WhatsApp: 0,
@@ -411,48 +838,32 @@
       Outros: 0,
     };
 
-    const mapaOficinas = new Map(
-      OFICINAS_PADRAO.map((o) => [o.id, { ...o, notas: [0, 0, 0, 0, 0] }])
-    );
-
     const comentarios = [];
     const participantesIdentificados = new Set();
     let possuiCampoIdentificacao = false;
 
     registros.forEach((reg, index) => {
-      const idAluno = obterValorPorPalavraChave(reg, [
-        'matrícula',
-        'matricula',
-        'e-mail',
-        'email',
-        'endereço de e-mail',
-        'nome',
-      ]);
+      const idAluno =
+        (colunasConhecidas.nome ? String(reg[colunasConhecidas.nome] ?? '').trim() : '') ||
+        obterValorPorPalavraChave(reg, [
+          'matrícula',
+          'matricula',
+          'e-mail',
+          'email',
+          'endereço de e-mail',
+          'qual seu nome',
+          'nome',
+        ]).trim();
 
       if (idAluno) {
         possuiCampoIdentificacao = true;
-        participantesIdentificados.add(String(idAluno).toLowerCase().trim());
+        participantesIdentificados.add(idAluno.toLowerCase());
       }
 
-      const comoConheceu = String(
-        obterValorPorPalavraChave(reg, ['Como conheceu o projeto?', 'como conheceu', 'origem'])
-      ).trim();
-
-      const oficinaResp = String(
-        obterValorPorPalavraChave(reg, [
-          'Qual oficina você está avaliando?',
-          'qual oficina',
-          'oficina avaliada',
-          'tema',
-        ])
-      ).trim();
-
-      const notaResp = Number(
-        obterValorPorPalavraChave(reg, ['Nota da oficina', 'nota', 'avaliação', 'escala'])
-      );
-
-      const comentarioTexto = String(
-        obterValorPorPalavraChave(reg, ['Comentário', 'comentario', 'sugestão', 'feedback'])
+      const comoConheceu = (
+        colunasConhecidas.origem
+          ? String(reg[colunasConhecidas.origem] ?? '')
+          : obterValorPorPalavraChave(reg, ['Como conheceu o projeto?', 'como conheceu', 'origem'])
       ).trim();
 
       if (comoConheceu) {
@@ -462,47 +873,75 @@
         else contagemOrigem.Outros++;
       }
 
-      const oficinaId = identificarOficinaId(oficinaResp, reg._aba);
+      const oficinaResp = obterOficinaDoRegistro(reg);
+      const oficina = oficinaResp ? mapaOficinas.get(oficinaResp) : null;
+      if (!oficina) return;
 
-      if (!mapaOficinas.has(oficinaId)) {
-        mapaOficinas.set(oficinaId, {
-          id: oficinaId,
-          nome: oficinaResp || `Oficina ${oficinaId}`,
-          notas: [0, 0, 0, 0, 0],
-        });
+      oficina.respostas++;
+      if (idAluno) {
+        oficina.participantesSet.add(idAluno.toLowerCase());
       }
 
-      const oficina = mapaOficinas.get(oficinaId);
-      if (!oficina) {
-        throw new Error(`Não foi possível preparar a oficina ${oficinaId}.`);
+      for (const { coluna, nome: nomeCriterio } of colunasCriterio) {
+        const valorTexto = String(reg[coluna] ?? '').trim();
+        if (valorTexto === '') continue;
+
+        const nota = Number(valorTexto);
+        const indiceNota = nota - escala.min;
+        if (indiceNota >= 0 && indiceNota < tamanhoEscala) {
+          oficina.notasPorCriterio[nomeCriterio][indiceNota]++;
+          oficina.notasPorCriterio[CRITERIO_TODOS][indiceNota]++;
+        }
       }
 
-      if (oficinaResp) {
-        oficina.nome = oficinaResp;
-      }
-
-      if (notaResp >= 1 && notaResp <= 5) {
-        oficina.notas[notaResp - 1]++;
-      }
+      const comentarioTexto = (
+        colunasConhecidas.comentario
+          ? String(reg[colunasConhecidas.comentario] ?? '')
+          : obterValorPorPalavraChave(reg, ['Comentário', 'comentario', 'sugestão', 'feedback'])
+      ).trim();
 
       if (comentarioTexto) {
         comentarios.push({
           id: String(index + 1).padStart(2, '0'),
-          oficina: oficinaId,
+          oficina: oficina.id,
           texto: comentarioTexto,
         });
       }
     });
 
-    const oficinas = Array.from(mapaOficinas.values()).sort((a, b) => a.id - b.id);
+    /** @type {Avaliacao[]} */
+    const oficinas = Array.from(mapaOficinas.values())
+      .sort((a, b) => a.id - b.id)
+      .map((o) => ({
+        id: o.id,
+        nome: o.nome,
+        participantes: possuiCampoIdentificacao ? o.participantesSet.size : o.respostas,
+        notas: o.notasPorCriterio[CRITERIO_TODOS],
+        notasPorCriterio: o.notasPorCriterio,
+      }));
 
-    const notasGerais = oficinas.reduce(
-      (acc, o) => acc.map((v, i) => v + o.notas[i]),
-      [0, 0, 0, 0, 0]
-    );
+    /** @type {Record<string, number[]>} */
+    const notasPorCriterioGeral = {};
+    for (const chave of [CRITERIO_TODOS, ...nomesCriterios]) {
+      notasPorCriterioGeral[chave] = oficinas.reduce(
+        (acc, o) => acc.map((v, i) => v + (o.notasPorCriterio[chave]?.[i] ?? 0)),
+        Array(tamanhoEscala).fill(0)
+      );
+    }
 
+    const totalParticipantes = possuiCampoIdentificacao
+      ? participantesIdentificados.size
+      : registros.length;
+
+    /** @type {Avaliacao[]} */
     const filtrosAvaliacao = [
-      { id: 'geral', nome: 'Notas gerais', notas: notasGerais },
+      {
+        id: 'geral',
+        nome: 'Notas gerais',
+        participantes: totalParticipantes,
+        notas: notasPorCriterioGeral[CRITERIO_TODOS],
+        notasPorCriterio: notasPorCriterioGeral,
+      },
       ...oficinas,
     ];
 
@@ -512,24 +951,24 @@
       cor: CORES_ORIGEM[label],
     }));
 
-    const respostasPorOficina = oficinas.map((o) => o.notas.reduce((a, b) => a + b, 0));
-    const maxRespostasNumaOficina = Math.max(...respostasPorOficina, 0);
-
-    const totalParticipantes = possuiCampoIdentificacao
-      ? participantesIdentificados.size
-      : registros.length;
-
+    const maxParticipantesNumaOficina = Math.max(...oficinas.map((o) => o.participantes), 0);
     const baseParticipantesAssiduidade = possuiCampoIdentificacao
       ? participantesIdentificados.size
-      : maxRespostasNumaOficina;
+      : maxParticipantesNumaOficina;
 
     const totalOficinas = oficinas.length;
+    const totalRespostasComOficina = Array.from(mapaOficinas.values()).reduce(
+      (acc, o) => acc + o.respostas,
+      0
+    );
 
     const assiduidadeCalculada =
       baseParticipantesAssiduidade > 0 && totalOficinas > 0
         ? `${Math.min(
             100,
-            Math.round((registros.length / (baseParticipantesAssiduidade * totalOficinas)) * 100)
+            Math.round(
+              (totalRespostasComOficina / (baseParticipantesAssiduidade * totalOficinas)) * 100
+            )
           )}%`
         : '0%';
 
@@ -543,6 +982,8 @@
     const resultado = {
       resumo,
       origemParticipantes,
+      criterios: nomesCriterios,
+      escala,
       filtrosAvaliacao,
       comentarios,
     };
@@ -617,6 +1058,7 @@
     'https://docs.google.com/spreadsheets/d/e/2PACX-1vQ5zMtphOi_Xelj5wMo-H-w7YggO3jslwU9iBNCRdDNjRJDXdXJ8VwrWAsOPmAb16yQYhpYk5o8dtLn/pub?output=csv';
 
   const SHEET_CSV_URL = window.APP_CONFIG?.sheetCsvUrl || DEFAULT_SHEET_CSV_URL;
+  const OFICINAS_CSV_URL = window.APP_CONFIG?.oficinasCsvUrl || '';
 
   const DATA_OFICINA_STORAGE_KEY = 'ufc-comunidade:data-oficina';
 
@@ -642,7 +1084,7 @@
   }
 
   /**
-   * Gerencia o estado do painel (dados da planilha, filtro ativo, data da oficina)
+   * Gerencia o estado do painel (dados da planilha, filtros de oficina e critério, data da oficina)
    * e notifica `aoMudar` sempre que houver atualização.
    *
    * @param {() => void} aoMudar
@@ -651,12 +1093,16 @@
     const estado = {
       /** @type {Avaliacao['id']} */
       filtro: 'geral',
+      /** @type {string} */
+      criterio: CRITERIO_TODOS,
       dataOficina: lerDataOficina(),
       /** @type {Record<string, number>} */
       participantesPorFiltro: {},
       dados: {
         resumo: dadosDashboardPadrao.resumo,
         origemParticipantes: dadosDashboardPadrao.origemParticipantes,
+        criterios: dadosDashboardPadrao.criterios,
+        escala: dadosDashboardPadrao.escala,
         filtrosAvaliacao: dadosDashboardPadrao.filtrosAvaliacao,
         comentarios: dadosDashboardPadrao.comentarios,
       },
@@ -677,6 +1123,11 @@
       definirEstado({ filtro });
     }
 
+    /** @param {string} criterio */
+    function setCriterio(criterio) {
+      definirEstado({ criterio });
+    }
+
     /** @param {string} dataOficina */
     function setDataOficina(dataOficina) {
       salvarDataOficina(dataOficina);
@@ -685,7 +1136,7 @@
 
     function carregarDados(ignorarCache = false) {
       definirEstado({ carregando: true });
-      buscarDadosDoForms(SHEET_CSV_URL, ignorarCache)
+      buscarDadosDoForms(SHEET_CSV_URL, ignorarCache, OFICINAS_CSV_URL)
         .then((dadosPlanilha) => {
           definirEstado({
             dados: dadosPlanilha,
@@ -715,31 +1166,59 @@
 
     /** @param {number} valor */
     function atualizarParticipantesFiltro(valor) {
+      const filtroValido = estado.dados.filtrosAvaliacao.some((f) => f.id === estado.filtro)
+        ? estado.filtro
+        : 'geral';
       definirEstado({
         participantesPorFiltro: {
           ...estado.participantesPorFiltro,
-          [String(estado.filtro)]: valor,
+          [String(filtroValido)]: valor,
         },
       });
     }
 
     function obterEstado() {
-      const { filtro, dataOficina, participantesPorFiltro, carregando, erroConexao } = estado;
-      const { resumo, origemParticipantes, filtrosAvaliacao, comentarios } = estado.dados;
+      const { dataOficina, participantesPorFiltro, carregando, erroConexao } = estado;
+      const { resumo, origemParticipantes, criterios, escala, filtrosAvaliacao, comentarios } =
+        estado.dados;
 
       const selecionado =
-        filtrosAvaliacao.find((f) => f.id === filtro) ?? filtrosAvaliacao[0];
-      const totalCalculadoParaFiltro = selecionado.notas.reduce(
-        (total, quantidade) => total + quantidade,
-        0
-      );
+        filtrosAvaliacao.find((f) => f.id === estado.filtro) ?? filtrosAvaliacao[0];
+      const filtro = selecionado.id;
+
+      /** @type {Array<{ id: string, nome: string }>} */
+      let opcoesCriterio = [];
+      let criterioAtivo = CRITERIO_TODOS;
+      let nomeCriterioTitulo = '';
+
+      if (criterios.length === 1) {
+        opcoesCriterio = [{ id: criterios[0], nome: criterios[0] }];
+        criterioAtivo = criterios[0];
+        nomeCriterioTitulo = criterios[0];
+      } else if (criterios.length > 1) {
+        opcoesCriterio = [
+          { id: CRITERIO_TODOS, nome: CRITERIO_TODOS },
+          ...criterios.map((c) => ({ id: c, nome: c })),
+        ];
+        criterioAtivo = opcoesCriterio.some((op) => op.id === estado.criterio)
+          ? estado.criterio
+          : CRITERIO_TODOS;
+        nomeCriterioTitulo = criterioAtivo;
+      }
+
+      const notasSelecionadas =
+        selecionado.notasPorCriterio?.[criterioAtivo] ?? selecionado.notas;
+      const tituloGrafico = nomeCriterioTitulo
+        ? `${selecionado.nome} — ${nomeCriterioTitulo}`
+        : selecionado.nome;
+
       const totalParticipantes =
         participantesPorFiltro[String(filtro)] ??
-        (filtro === 'geral' ? resumo.participantes : totalCalculadoParaFiltro);
+        (filtro === 'geral' ? resumo.participantes : selecionado.participantes);
       const quantidadeOficinas = filtro === 'geral' ? resumo.oficinas : 1;
 
-      const { media, moda, mediana } = calcularEstatisticas(selecionado.notas);
-      const nivel = obterNivel(media);
+      const { media, moda, mediana } = calcularEstatisticas(notasSelecionadas, escala.min);
+      const nivel = obterNivel(media, escala.min, escala.max);
 
       const comentariosFiltrados =
         filtro === 'geral'
@@ -747,13 +1226,21 @@
           : comentarios.filter((c) => c.oficina === filtro);
 
       const maiorOrigem = Math.max(...origemParticipantes.map((d) => d.valor), 0);
-      const maxHorizontal = Math.max(25, Math.ceil(maiorOrigem / 5) * 5);
+      const passoHorizontal = maiorOrigem <= 50 ? 5 : Math.ceil(maiorOrigem / 25) * 5;
+      const maxHorizontal = Math.max(25, Math.ceil(maiorOrigem / passoHorizontal) * passoHorizontal);
 
-      const maiorNota = Math.max(...selecionado.notas, 0);
-      const maxVertical = Math.max(20, Math.ceil(maiorNota / 5) * 5);
+      const maiorNota = Math.max(...notasSelecionadas, 0);
+      const passoVertical = maiorNota <= 50 ? 5 : Math.ceil(maiorNota / 25) * 5;
+      const maxVertical = Math.max(20, Math.ceil(maiorNota / passoVertical) * passoVertical);
 
       return {
         filtro,
+        criterioAtivo,
+        opcoesCriterio,
+        mostrarSeletorCriterio: criterios.length > 1,
+        tituloGrafico,
+        escala,
+        notasSelecionadas,
         dataOficina,
         carregando,
         erroConexao,
@@ -769,7 +1256,9 @@
         nivel,
         comentariosFiltrados,
         maxHorizontal,
+        passoHorizontal,
         maxVertical,
+        passoVertical,
       };
     }
 
@@ -777,6 +1266,7 @@
       obterEstado,
       iniciar,
       setFiltro,
+      setCriterio,
       setDataOficina,
       recarregarDados,
       atualizarParticipantesFiltro,
@@ -1025,17 +1515,20 @@
   // ===== components/VerticalBarChart.js =====
 
   /**
-   * Gráfico de barras verticais com a distribuição das notas de 1 a 5.
+   * Gráfico de barras verticais com a distribuição dinâmica de notas na escala [min, max].
    *
-   * @param {{ titulo: string, notas: number[], max: number, passo: number }} props
+   * @param {{ titulo: string, notas: number[], escala?: EscalaNotas, max: number, passo: number }} props
    */
   function VerticalBarChart(props) {
     const grafico = document.createElement('div');
     grafico.className = 'card vbar';
     grafico.setAttribute('role', 'region');
 
-    grafico.atualizar = ({ titulo, notas, max, passo }) => {
+    grafico.atualizar = ({ titulo, notas, escala = { min: 1, max: 5 }, max, passo }) => {
       const ticks = Array.from({ length: max / passo + 1 }, (_, i) => i * passo);
+      const minNota = escala.min;
+      const maxNota = escala.max;
+      const cores = gerarCoresEscala(notas.length);
 
       grafico.setAttribute('aria-label', `Distribuição de notas: ${titulo}`);
 
@@ -1045,7 +1538,7 @@
       const cols = document.createElement('div');
       cols.className = 'vbar-cols';
       cols.setAttribute('role', 'list');
-      cols.setAttribute('aria-label', `Notas de 1 a 5 para ${titulo}`);
+      cols.setAttribute('aria-label', `Notas de ${minNota} a ${maxNota} para ${titulo}`);
 
       const eixo = document.createElement('div');
       eixo.className = 'vbar-col vbar-axis';
@@ -1064,14 +1557,15 @@
       eixo.append(qtdSpan, ticksWrap);
 
       const colunas = notas.map((valor, i) => {
+        const nota = minNota + i;
         const col = document.createElement('div');
         col.className = 'vbar-col';
         col.setAttribute('role', 'listitem');
-        col.setAttribute('aria-label', `Nota ${i + 1}: ${valor} avaliações`);
+        col.setAttribute('aria-label', `Nota ${nota}: ${valor} avaliações`);
 
         const notaLabel = document.createElement('span');
         notaLabel.setAttribute('aria-hidden', 'true');
-        notaLabel.textContent = String(i + 1);
+        notaLabel.textContent = String(nota);
 
         const track = document.createElement('div');
         track.className = 'vbar-track';
@@ -1079,8 +1573,8 @@
 
         const bar = document.createElement('div');
         bar.className = 'bar bar--vertical';
-        bar.style.height = `${Math.min(valor / max, 1) * 100}%`;
-        bar.style.background = CORES_NOTAS[i];
+        bar.style.height = `${max > 0 ? Math.min(valor / max, 1) * 100 : 0}%`;
+        bar.style.background = cores[i];
 
         const valorSpan = document.createElement('span');
         valorSpan.textContent = String(valor);
@@ -1102,18 +1596,27 @@
   // ===== components/WorkshopFilter.js =====
 
   /**
-   * Botões para filtrar a avaliação por oficina.
+   * Grupo de botões de filtro (usado para oficinas e para critérios de avaliação).
    *
+   * @template {string | number} TId
    * @param {object} props
-   * @param {Avaliacao[]} props.opcoes
-   * @param {Avaliacao['id']} props.ativo
-   * @param {(id: Avaliacao['id']) => void} props.onChange
+   * @param {Array<{ id: TId, nome: string }>} props.opcoes
+   * @param {TId} props.ativo
+   * @param {(id: TId) => void} props.onChange
+   * @param {string} [props.className]
+   * @param {string} [props.ariaLabel]
    */
-  function WorkshopFilter({ opcoes, ativo, onChange }) {
+  function WorkshopFilter({
+    opcoes,
+    ativo,
+    onChange,
+    className = 'filtro',
+    ariaLabel = 'Filtrar avaliação por oficina',
+  }) {
     const filtro = document.createElement('div');
-    filtro.className = 'filtro';
+    filtro.className = className;
     filtro.setAttribute('role', 'group');
-    filtro.setAttribute('aria-label', 'Filtrar avaliação por oficina');
+    filtro.setAttribute('aria-label', ariaLabel);
 
     /** @type {Map<string, HTMLButtonElement>} */
     const botoes = new Map();
@@ -1156,7 +1659,7 @@
   // ===== components/LevelCard.js =====
 
   /**
-   * Cartão com o nível (0 a 10) da oficina selecionada.
+   * Cartão com o nível (0 a 10) da oficina × critério selecionados.
    *
    * @param {{ nivel: Nivel }} props
    */
@@ -1530,6 +2033,7 @@
 
     const statsWrap = main.querySelector('.stats-wrap');
     const [secaoOrigem, secaoAvaliacao] = main.querySelectorAll(':scope > section.section');
+    const avaliacaoWrap = secaoAvaliacao.querySelector('.avaliacao');
 
     const header = Header({
       titulo: 'UFC e a Comunidade',
@@ -1565,22 +2069,33 @@
     const graficoOrigem = HorizontalBarChart({
       dados: estado.origemParticipantes,
       max: estado.maxHorizontal,
-      passo: 5,
+      passo: estado.passoHorizontal,
     });
     secaoOrigem.append(graficoOrigem);
 
+    const filtroCriterios = WorkshopFilter({
+      opcoes: estado.opcoesCriterio,
+      ativo: estado.criterioAtivo,
+      onChange: dashboard.setCriterio,
+      className: 'filtro-criterios',
+      ariaLabel: 'Filtrar avaliação por critério',
+    });
+    filtroCriterios.hidden = !estado.mostrarSeletorCriterio;
+    secaoAvaliacao.insertBefore(filtroCriterios, avaliacaoWrap);
+
     const graficoNotas = VerticalBarChart({
-      titulo: estado.selecionado.nome,
-      notas: estado.selecionado.notas,
+      titulo: estado.tituloGrafico,
+      notas: estado.notasSelecionadas,
+      escala: estado.escala,
       max: estado.maxVertical,
-      passo: 5,
+      passo: estado.passoVertical,
     });
     const filtroOficinas = WorkshopFilter({
       opcoes: estado.filtrosAvaliacao,
       ativo: estado.filtro,
       onChange: dashboard.setFiltro,
     });
-    secaoAvaliacao.querySelector('.avaliacao').append(graficoNotas, filtroOficinas);
+    avaliacaoWrap.append(graficoNotas, filtroOficinas);
 
     const cardMedia = StatCard({ size: 'sm', label: 'Média', valor: formatar(estado.media) });
     const cardModa = StatCard({ size: 'sm', label: 'Moda', valor: formatar(estado.moda) });
@@ -1612,13 +2127,21 @@
       cardOficinas.atualizar({ valor: e.quantidadeOficinas });
       cardAssiduidade.atualizar({ valor: e.resumo.assiduidade });
 
-      graficoOrigem.atualizar({ dados: e.origemParticipantes, max: e.maxHorizontal, passo: 5 });
+      graficoOrigem.atualizar({
+        dados: e.origemParticipantes,
+        max: e.maxHorizontal,
+        passo: e.passoHorizontal,
+      });
+
+      filtroCriterios.hidden = !e.mostrarSeletorCriterio;
+      filtroCriterios.atualizar({ opcoes: e.opcoesCriterio, ativo: e.criterioAtivo });
 
       graficoNotas.atualizar({
-        titulo: e.selecionado.nome,
-        notas: e.selecionado.notas,
+        titulo: e.tituloGrafico,
+        notas: e.notasSelecionadas,
+        escala: e.escala,
         max: e.maxVertical,
-        passo: 5,
+        passo: e.passoVertical,
       });
       filtroOficinas.atualizar({ opcoes: e.filtrosAvaliacao, ativo: e.filtro });
 

@@ -205,10 +205,11 @@ body {
   gap: 8px;
   padding: 12px 10px;
   font-size: 10px;
+  overflow-x: auto;
 }
 
-#view-dashboard .vbar-cols { display: flex; gap: 10px; }
-#view-dashboard .vbar-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+#view-dashboard .vbar-cols { display: flex; gap: 10px; min-width: min-content; }
+#view-dashboard .vbar-col { flex: 1; min-width: 22px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 #view-dashboard .vbar-axis { flex: 0 0 30px; align-items: flex-start; }
 #view-dashboard .vbar-ticks { height: var(--track-h); display: flex; flex-direction: column; justify-content: space-between; }
 #view-dashboard .vbar-track { height: var(--track-h); display: flex; align-items: flex-start; }
@@ -224,7 +225,20 @@ body {
   border-radius: 10px;
 }
 
-#view-dashboard .filtro { display: flex; flex-direction: column; gap: 12px; }
+#view-dashboard .filtro-criterios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#view-dashboard .filtro {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 2px 4px 6px 2px;
+}
 
 #view-dashboard .filtro-btn {
   min-height: 38px;
@@ -235,6 +249,8 @@ body {
   box-shadow: var(--shadow);
   font: inherit;
   font-size: 11px;
+  text-align: center;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 

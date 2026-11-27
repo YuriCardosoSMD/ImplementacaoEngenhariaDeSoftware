@@ -60,13 +60,23 @@ cd ufc-comunidade
 
 ### 3. Configurando as Variáveis de Ambiente
 
-Crie um arquivo `.env` na raiz do projeto e adicione a URL pública do CSV gerado pelo Google Sheets (e, opcionalmente, a porta `PORT`, que por padrão é `3000`):
+Crie um arquivo `.env` na raiz do projeto e adicione a URL pública do CSV gerado pelo Google Sheets (além das variáveis opcionais `OFICINAS_CSV_URL` e `PORT`, cujo padrão é `3000`):
 
 ```env
 SHEET_CSV_URL=sua_url_do_google_sheets_aqui
+# Opcional: CSV publicado de uma aba contendo a coluna "Oficina" para exibir oficinas ainda sem respostas
+OFICINAS_CSV_URL=
 ```
 
-> **Nota:** O projeto possui uma URL padrão de fallback caso a variável não seja preenchida, útil para testes rápidos.
+> **Nota:** O projeto possui uma URL padrão de fallback para `SHEET_CSV_URL` caso a variável não seja preenchida, útil para testes rápidos. Se `OFICINAS_CSV_URL` não for informada (ou falhar ao carregar), o painel funciona normalmente usando apenas as oficinas presentes nas respostas.
+
+## 👩‍🏫 Como adicionar oficinas e critérios
+
+O painel detecta oficinas, critérios de avaliação e escala de notas **automaticamente** a partir da planilha, sem precisar alterar o código:
+
+1. **Adicionar uma nova oficina:** no Google Forms, adicione uma nova opção na pergunta *"Qual oficina você está avaliando?"* (por exemplo, `Oficina 4 - Fotografia` ou qualquer título livre). Ela aparecerá automaticamente nos filtros e na contagem de oficinas assim que receber a primeira resposta — ou imediatamente com contagens zeradas se estiver cadastrada na aba opcional `OFICINAS_CSV_URL`.
+2. **Adicionar um novo critério de avaliação:** no Google Forms, crie uma nova pergunta do tipo **Escala linear** mantendo **a mesma escala numérica** das demais perguntas de avaliação (por exemplo, de 1 a 5). Perguntas em grade no formato `Pergunta [Critério]` também são reconhecidas automaticamente usando apenas o texto entre colchetes. As respostas anteriores à criação da pergunta (células em branco) são ignoradas sem afetar a média.
+3. **Atualizar os dados no painel:** após alterações ou novas respostas, o Google Sheets pode levar **alguns minutos** para republicar o CSV público. Passado esse intervalo, clique no botão **"Atualizar dados"** no topo do painel para carregar tudo imediatamente.
 
 ### 4. Instalando as dependências
 
