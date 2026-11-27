@@ -1,27 +1,25 @@
-import type { Avaliacao, Comentario, OrigemParticipante, Resumo } from '../data/dados';
+/** @typedef {import('../data/dados.js').Resumo} Resumo */
+/** @typedef {import('../data/dados.js').OrigemParticipante} OrigemParticipante */
+/** @typedef {import('../data/dados.js').Avaliacao} Avaliacao */
+/** @typedef {import('../data/dados.js').Comentario} Comentario */
 
-interface Registro {
-  _linha: number;
-  _aba?: string;
-  [chave: string]: string | number | undefined;
-}
+/**
+ * Uma linha da planilha: cada coluna vira uma chave do objeto.
+ * @typedef {{ _linha: number, _aba?: string, [chave: string]: string | number | undefined }} Registro
+ */
 
-export interface DadosForms {
-  resumo: Resumo;
-  origemParticipantes: OrigemParticipante[];
-  filtrosAvaliacao: Avaliacao[];
-  comentarios: Comentario[];
-}
-
-interface CachePayload {
-  timestamp: number;
-  dados: DadosForms;
-}
+/**
+ * @typedef {object} DadosForms
+ * @property {Resumo} resumo
+ * @property {OrigemParticipante[]} origemParticipantes
+ * @property {Avaliacao[]} filtrosAvaliacao
+ * @property {Comentario[]} comentarios
+ */
 
 const CACHE_KEY_PREFIX = 'ufc-comunidade:forms-cache:';
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutos
 
-const CORES_ORIGEM: Record<string, string> = {
+const CORES_ORIGEM = {
   WhatsApp: 'var(--green)',
   Instagram: 'var(--indigo)',
   Indicação: 'var(--mint)',
@@ -35,43 +33,49 @@ const OFICINAS_PADRAO = [
   { id: 4, nome: 'Oficina 4 - Tema JKL' },
 ];
 
-function obterCacheKey(urls: string[]): string {
+function obterCacheKey(urls) {
   return `${CACHE_KEY_PREFIX}${urls.join('|')}`;
 }
 
-function lerCache(chave: string): DadosForms | null {
+/** @returns {DadosForms | null} */
+function lerCache(chave) {
   try {
     const salvo = window.sessionStorage.getItem(chave);
     if (!salvo) return null;
 
-    const payload = JSON.parse(salvo) as CachePayload;
+    const payload = JSON.parse(salvo);
     if (Date.now() - payload.timestamp > CACHE_TTL_MS) {
       window.sessionStorage.removeItem(chave);
       return null;
     }
 
     return payload.dados;
-  } catch (erro: unknown) {
+  } catch (erro) {
     console.warn('Não foi possível ler o cache da sessão:', erro);
     return null;
   }
 }
 
-function salvarCache(chave: string, dados: DadosForms): void {
+/** @param {DadosForms} dados */
+function salvarCache(chave, dados) {
   try {
-    const payload: CachePayload = {
+    const payload = {
       timestamp: Date.now(),
       dados,
     };
     window.sessionStorage.setItem(chave, JSON.stringify(payload));
-  } catch (erro: unknown) {
+  } catch (erro) {
     console.warn('Não foi possível salvar os dados em cache na sessão:', erro);
   }
 }
 
-function parseCSV(csvText: string): Registro[] {
-  const linhas: string[][] = [];
-  let linhaAtual: string[] = [];
+/**
+ * @param {string} csvText
+ * @returns {Registro[]}
+ */
+function parseCSV(csvText) {
+  const linhas = [];
+  let linhaAtual = [];
   let campoAtual = '';
   let dentroDeAspas = false;
 
@@ -106,8 +110,8 @@ function parseCSV(csvText: string): Registro[] {
   if (linhas.length <= 1) return [];
 
   const cabecalhos = linhas[0];
-  return linhas.slice(1).map((valores, idx): Registro => {
-    const obj: Registro = { _linha: idx + 1 };
+  return linhas.slice(1).map((valores, idx) => {
+    const obj = { _linha: idx + 1 };
     cabecalhos.forEach((col, i) => {
       obj[col] = valores[i] ?? '';
     });
@@ -115,7 +119,12 @@ function parseCSV(csvText: string): Registro[] {
   });
 }
 
-function obterValorPorPalavraChave(registro: Registro, palavrasChave: string[]): string {
+/**
+ * @param {Registro} registro
+ * @param {string[]} palavrasChave
+ * @returns {string}
+ */
+function obterValorPorPalavraChave(registro, palavrasChave) {
   const chaves = Object.keys(registro);
 
   for (const palavra of palavrasChave) {
@@ -131,15 +140,19 @@ function obterValorPorPalavraChave(registro: Registro, palavrasChave: string[]):
   return '';
 }
 
-function identificarOficinaId(textoOficina: string, nomeAba = ''): number {
+function identificarOficinaId(textoOficina, nomeAba = '') {
   const alvo = `${textoOficina} ${nomeAba}`;
   const match = alvo.match(/oficina\s*(\d+)/i) || alvo.match(/^(\d+)/);
   if (match) return Number(match[1]);
   return 1;
 }
 
-async function tentarBuscarRegistros(urls: string[]): Promise<Registro[]> {
-  let ultimoErro: Error | null = null;
+/**
+ * @param {string[]} urls
+ * @returns {Promise<Registro[]>}
+ */
+async function tentarBuscarRegistros(urls) {
+  let ultimoErro = null;
 
   for (const url of urls) {
     if (!url) continue;
@@ -149,11 +162,11 @@ async function tentarBuscarRegistros(urls: string[]): Promise<Registro[]> {
       const urlSemCache = `${url}${separador}t=${Date.now()}`;
 
       // Adiciona headers forçando o não-uso de cache
-      const resposta = await fetch(urlSemCache, { 
+      const resposta = await fetch(urlSemCache, {
         redirect: 'follow',
-        cache: 'no-store' 
+        cache: 'no-store'
       });
-      
+
       if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
 
       const texto = (await resposta.text()).trim();
@@ -164,7 +177,7 @@ async function tentarBuscarRegistros(urls: string[]): Promise<Registro[]> {
         );
       }
 
-      const registros: Registro[] = texto.startsWith('[') ? JSON.parse(texto) : parseCSV(texto);
+      const registros = texto.startsWith('[') ? JSON.parse(texto) : parseCSV(texto);
       return registros;
     } catch (err) {
       const erro = err instanceof Error ? err : new Error(String(err));
@@ -176,10 +189,15 @@ async function tentarBuscarRegistros(urls: string[]): Promise<Registro[]> {
   throw ultimoErro || new Error('Não foi possível conectar ao Google Forms/Sheets.');
 }
 
-export async function buscarDadosDoForms(
-  urls: string | string[],
-  ignorarCache = false
-): Promise<DadosForms> {
+/**
+ * Busca as respostas do Google Forms (CSV publicado do Sheets ou JSON),
+ * consolida os indicadores do painel e guarda o resultado em cache na sessão.
+ *
+ * @param {string | string[]} urls
+ * @param {boolean} [ignorarCache]
+ * @returns {Promise<DadosForms>}
+ */
+export async function buscarDadosDoForms(urls, ignorarCache = false) {
   const listaUrls = Array.isArray(urls) ? urls : [urls];
   const chaveCache = obterCacheKey(listaUrls);
 
@@ -203,8 +221,8 @@ export async function buscarDadosDoForms(
     OFICINAS_PADRAO.map((o) => [o.id, { ...o, notas: [0, 0, 0, 0, 0] }])
   );
 
-  const comentarios: Comentario[] = [];
-  const participantesIdentificados = new Set<string>();
+  const comentarios = [];
+  const participantesIdentificados = new Set();
   let possuiCampoIdentificacao = false;
 
   registros.forEach((reg, index) => {
@@ -289,7 +307,7 @@ export async function buscarDadosDoForms(
     [0, 0, 0, 0, 0]
   );
 
-  const filtrosAvaliacao: Avaliacao[] = [
+  const filtrosAvaliacao = [
     { id: 'geral', nome: 'Notas gerais', notas: notasGerais },
     ...oficinas,
   ];
@@ -327,7 +345,8 @@ export async function buscarDadosDoForms(
     assiduidade: assiduidadeCalculada,
   };
 
-  const resultado: DadosForms = {
+  /** @type {DadosForms} */
+  const resultado = {
     resumo,
     origemParticipantes,
     filtrosAvaliacao,

@@ -12,9 +12,9 @@ O sistema permite o cruzamento de informações em tempo real e fornece acesso a
 
 ## ✨ Funcionalidades Principais
 
-- **Integração Serverless:** Consumo direto de dados publicados via CSV do Google Sheets, alimentado pelo Google Forms, eliminando a necessidade de um backend dedicado para um MVP sustentável.
+- **Integração com Google Sheets:** Consumo direto de dados publicados via CSV do Google Sheets, alimentado pelo Google Forms.
 
-- **Parsing Nativo:** Leitura e categorização de dados em formato CSV construída puramente com JavaScript/TypeScript, sem dependência de bibliotecas externas.
+- **Parsing Nativo:** Leitura e categorização de dados em formato CSV construída puramente com JavaScript, sem dependência de bibliotecas externas.
 
 - **Sistema de Cache Inteligente:** Utilização de `sessionStorage` com TTL (Time-To-Live) de 5 minutos e mecanismo de *cache-busting* para otimizar requisições e evitar limites de taxa da API do Google.
 
@@ -24,16 +24,15 @@ O sistema permite o cruzamento de informações em tempo real e fornece acesso a
 
 ## 🛠️ Tecnologias Utilizadas
 
-- **[React 19](https://react.dev/)** - Biblioteca principal para construção da interface.
-- **[TypeScript](https://www.typescriptlang.org/)** - Tipagem estática para maior segurança e previsibilidade do código.
-- **[Vite](https://vitejs.dev/)** - Bundler para desenvolvimento e geração da build.
-- **CSS3** - Estilização modular via CSS puro, utilizando um sistema de variáveis para garantir consistência visual.
+- **HTML5 & CSS3** - Estrutura semântica e estilização modular via CSS puro, utilizando variáveis CSS para garantir consistência visual.
+- **JavaScript (ES6+)** - Módulos ES nativos no navegador para manipulação do DOM, consumo do CSV, estatísticas e armazenamento local (`localStorage` e `sessionStorage`).
+- **[Node.js](https://nodejs.org/) + [Express](https://expressjs.com/)** - Servidor HTTP leve para entrega dos arquivos estáticos e exposição da configuração de ambiente (`/config.js`).
 
 ## 🚀 Como executar o projeto localmente
 
 ### 1. Pré-requisitos
 
-Certifique-se de ter o [Node.js](https://nodejs.org/) instalado na sua máquina.
+Certifique-se de ter o [Node.js](https://nodejs.org/) (versão **20.6** ou superior) instalado na sua máquina.
 
 ### 2. Clonando o repositório
 
@@ -46,10 +45,10 @@ cd ufc-comunidade
 
 ### 3. Configurando as Variáveis de Ambiente
 
-Crie um arquivo `.env` na raiz do projeto e adicione a URL pública do CSV gerado pelo Google Sheets:
+Crie um arquivo `.env` na raiz do projeto e adicione a URL pública do CSV gerado pelo Google Sheets (e, opcionalmente, a porta `PORT`, que por padrão é `3000`):
 
 ```env
-VITE_SHEET_CSV_URL=sua_url_do_google_sheets_aqui
+SHEET_CSV_URL=sua_url_do_google_sheets_aqui
 ```
 
 > **Nota:** O projeto possui uma URL padrão de fallback caso a variável não seja preenchida, útil para testes rápidos.
@@ -63,22 +62,18 @@ npm install
 ### 5. Rodando a aplicação
 
 ```bash
-npm run dev
+npm start
 ```
 
-O servidor de desenvolvimento será iniciado. Acesse o endereço local indicado no terminal, geralmente:
+O servidor será iniciado. Acesse o endereço indicado no terminal (por padrão):
 
-[http://localhost:5173](http://localhost:5173)
+[http://localhost:3000](http://localhost:3000)
 
 ## 📋 Scripts Disponíveis
 
 | Comando | Descrição |
 |---|---|
-| `npm run dev` | Inicia o servidor de desenvolvimento. |
-| `npm run build` | Gera a versão otimizada para produção. |
-| `npm run preview` | Inicia um servidor local para testar a build de produção. |
-| `npm run typecheck` | Verifica a tipagem do projeto. |
-| `npm run lint` | Executa a análise estática de código com Oxlint. |
+| `npm start` | Inicia o servidor Express (`node --env-file=.env server.js`). |
 
 ---
 
