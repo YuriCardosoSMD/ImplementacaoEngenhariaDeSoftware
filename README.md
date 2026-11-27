@@ -24,9 +24,24 @@ O sistema permite o cruzamento de informações em tempo real e fornece acesso a
 
 ## 🛠️ Tecnologias Utilizadas
 
-- **HTML5 & CSS3** - Estrutura semântica e estilização modular via CSS puro, utilizando variáveis CSS para garantir consistência visual.
-- **JavaScript (ES6+)** - Módulos ES nativos no navegador para manipulação do DOM, consumo do CSV, estatísticas e armazenamento local (`localStorage` e `sessionStorage`).
-- **[Node.js](https://nodejs.org/) + [Express](https://expressjs.com/)** - Servidor HTTP leve para entrega dos arquivos estáticos e exposição da configuração de ambiente (`/config.js`).
+- **HTML5 & CSS3** - Aplicação de página única (*Single-Page Application*) consolidada em `public/index.html` e `public/style.css`, utilizando variáveis CSS e escopo por seção.
+- **JavaScript (ES6+)** - Código front-end consolidado em `public/app.js` (sem bibliotecas externas nem *bundlers*) para manipulação do DOM, navegação por hash (`#dashboard` e `#participantes`), consumo do CSV, estatísticas e armazenamento local (`localStorage` e `sessionStorage`).
+- **[Node.js](https://nodejs.org/) + [Express](https://expressjs.com/)** - Servidor HTTP leve (`server.js`) para entrega dos arquivos estáticos, redirecionamento de rotas legadas e exposição segura da configuração de ambiente (`/config.js`).
+
+## 📁 Estrutura do Projeto
+
+```text
+├── public/
+│   ├── index.html        # Único HTML (views #dashboard e #participantes + sprite SVG inline)
+│   ├── style.css         # Único CSS (variables → dashboard → participantes)
+│   ├── app.js            # Único JS (data → utils → services → hooks → components → views/rotas)
+│   └── favicon.svg       # Ícone da aplicação
+├── server.js             # Servidor Express, rota /config.js e redirecionamento legado
+├── .env                  # Variáveis de ambiente (não versionado em produção)
+├── package.json          # Metadados e script de inicialização
+├── package-lock.json     # Lockfile de dependências
+└── README.md             # Documentação do projeto
+```
 
 ## 🚀 Como executar o projeto localmente
 

@@ -14,6 +14,11 @@ app.get('/config.js', (req, res) => {
   res.send(`window.APP_CONFIG = ${JSON.stringify(config)};\n`);
 });
 
+// Redireciona rotas legadas para a view correspondente na SPA por hash.
+app.get(['/participantes.html', '/participantes'], (req, res) => {
+  res.redirect('/#participantes');
+});
+
 app.use(express.static(PASTA_PUBLICA));
 
 app.listen(PORT, () => {
