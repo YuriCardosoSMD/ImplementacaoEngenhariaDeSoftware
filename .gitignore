@@ -7,9 +7,10 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Dependências e variáveis de ambiente
 node_modules
-dist
-dist-ssr
+.env
+.env.*
 *.local
 
 # Editor directories and files
@@ -22,3 +23,5 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+.backup-comentarios/
+.backup-sem-senha/
