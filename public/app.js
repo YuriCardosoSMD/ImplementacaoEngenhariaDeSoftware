@@ -165,7 +165,6 @@
     return {
       resumo,
       origemParticipantes,
-      oficinas: /** @type {Avaliacao[]} */ ([]),
       criterios: /** @type {string[]} */ ([]),
       escala,
       filtrosAvaliacao,

@@ -17,7 +17,6 @@
   --yellow: #ffcc00;
   --cyan: #00c0e8;
 
-  --radius: 20px;
   --shadow: 0 2px 4px rgba(0, 0, 0, 0.1), 0 8px 8px rgba(0, 0, 0, 0.09), 0 18px 11px rgba(0, 0, 0, 0.05);
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
 }

@@ -32,12 +32,10 @@ O sistema permite o cruzamento de informações em tempo real e fornece acesso a
 
 ```text
 ├── public/
-│   ├── index.html        # Único HTML (views #dashboard e #participantes + sprite SVG inline)
+│   ├── index.html        # Único HTML (views #dashboard e #participantes + favicon embutido)
 │   ├── style.css         # Único CSS (variables → dashboard → participantes)
-│   ├── app.js            # Único JS (data → utils → services → hooks → components → views/rotas)
-│   └── favicon.svg       # Ícone da aplicação
-├── apps-script/
-│   └── Codigo.gs         # Apps Script que grava os comentários dos bolsistas na planilha
+│   └── app.js            # Único JS (data → utils → services → hooks → components → views/rotas)
+├── Codigo.gs             # Apps Script que grava os comentários dos bolsistas na planilha
 ├── server.js             # Servidor Express, /config.js, API /api/comentarios e redirecionamento legado
 ├── .env                  # Variáveis de ambiente (NUNCA versionar)
 ├── .env.example          # Modelo do .env
@@ -97,7 +95,7 @@ Navegador ──▶ server.js /api/comentarios ──(token secreto)──▶ Ap
 ### Configuração (uma única vez)
 
 1. Abra a planilha de respostas → **Extensões → Apps Script**.
-2. Apague o conteúdo do editor, cole o arquivo `apps-script/Codigo.gs` e salve.
+2. Apague o conteúdo do editor, cole o arquivo `Codigo.gs` e salve.
 3. Gere um token aleatório: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
 4. No Apps Script: **Configurações do projeto (⚙️) → Propriedades do script → Adicionar propriedade**: nome `API_TOKEN`, valor = o token gerado.
 5. No editor, selecione a função `configurarAba` e clique em **Executar** para autorizar o acesso e criar a aba.
