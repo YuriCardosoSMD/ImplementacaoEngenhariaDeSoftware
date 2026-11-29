@@ -25,7 +25,7 @@ O sistema permite o cruzamento de informações em tempo real e fornece acesso a
 ## 🛠️ Tecnologias Utilizadas
 
 - **HTML5 & CSS3** - Aplicação de página única (*Single-Page Application*) consolidada em `public/index.html` e `public/style.css`, utilizando variáveis CSS e escopo por seção.
-- **JavaScript (ES6+)** - Código front-end consolidado em `public/app.js` (sem bibliotecas externas nem *bundlers*) para manipulação do DOM, navegação por hash (`#dashboard` e `#participantes`), consumo do CSV, estatísticas e armazenamento local (`localStorage` e `sessionStorage`).
+- **JavaScript (ES6+)** - Código front-end consolidado em `public/app.js` (sem bibliotecas externas nem *bundlers*) para manipulação do DOM, navegação por hash (`#dashboard` e `#participantes`), consumo do CSV, estatísticas, CRUD dos comentários dos bolsistas via `/api/comentarios` e armazenamento local (`localStorage` e `sessionStorage`).
 - **[Node.js](https://nodejs.org/) + [Express](https://expressjs.com/)** - Servidor HTTP leve (`server.js`) para entrega dos arquivos estáticos, redirecionamento de rotas legadas e exposição segura da configuração de ambiente (`/config.js`).
 
 ## 📁 Estrutura do Projeto
@@ -36,8 +36,11 @@ O sistema permite o cruzamento de informações em tempo real e fornece acesso a
 │   ├── style.css         # Único CSS (variables → dashboard → participantes)
 │   ├── app.js            # Único JS (data → utils → services → hooks → components → views/rotas)
 │   └── favicon.svg       # Ícone da aplicação
-├── server.js             # Servidor Express, rota /config.js e redirecionamento legado
-├── .env                  # Variáveis de ambiente (não versionado em produção)
+├── apps-script/
+│   └── Codigo.gs         # Apps Script que grava os comentários dos bolsistas na planilha
+├── server.js             # Servidor Express, /config.js, API /api/comentarios e redirecionamento legado
+├── .env                  # Variáveis de ambiente (NUNCA versionar)
+├── .env.example          # Modelo do .env
 ├── package.json          # Metadados e script de inicialização
 ├── package-lock.json     # Lockfile de dependências
 └── README.md             # Documentação do projeto
@@ -66,9 +69,50 @@ Crie um arquivo `.env` na raiz do projeto e adicione a URL pública do CSV gerad
 SHEET_CSV_URL=sua_url_do_google_sheets_aqui
 # Opcional: CSV publicado de uma aba contendo a coluna "Oficina" para exibir oficinas ainda sem respostas
 OFICINAS_CSV_URL=
+
+# Comentários dos bolsistas (veja a seção "Comentários dos bolsistas")
+APPS_SCRIPT_URL=https://script.google.com/macros/s/SEU_ID/exec
+APPS_SCRIPT_TOKEN=um_token_longo_e_aleatorio
+# Em hospedagens atrás de proxy (Render, Railway, Fly etc.)
+TRUST_PROXY=1
 ```
 
+Use o arquivo `.env.example` como modelo.
+
 > **Nota:** O projeto possui uma URL padrão de fallback para `SHEET_CSV_URL` caso a variável não seja preenchida, útil para testes rápidos. Se `OFICINAS_CSV_URL` não for informada (ou falhar ao carregar), o painel funciona normalmente usando apenas as oficinas presentes nas respostas.
+
+## 📝 Comentários dos bolsistas (página `#participantes`)
+
+Na página **"Adicionar comentários por participantes"**, os bolsistas podem **adicionar, editar e excluir** comentários informando o participante, a oficina e o texto. Os comentários são salvos na **mesma planilha** das respostas, em uma **aba separada** chamada `Comentarios_Bolsistas` (colunas: ID, Criado em, Atualizado em, Participante, Oficina, Comentário). A aba de respostas do formulário **não é alterada**, então as métricas do painel continuam corretas.
+
+```text
+Navegador ──▶ server.js /api/comentarios ──(token secreto)──▶ Apps Script ──▶ aba Comentarios_Bolsistas
+```
+
+- As **oficinas** do seletor e as **sugestões de nomes** vêm das próprias respostas do formulário.
+- A página é de **acesso livre** (sem senha): qualquer pessoa com o link pode adicionar, editar e excluir comentários.
+- O navegador **nunca** recebe o token do Apps Script.
+- O servidor valida os campos, limita a 60 requisições por minuto por IP e o Apps Script grava os textos como texto puro (sem virar fórmula).
+
+### Configuração (uma única vez)
+
+1. Abra a planilha de respostas → **Extensões → Apps Script**.
+2. Apague o conteúdo do editor, cole o arquivo `apps-script/Codigo.gs` e salve.
+3. Gere um token aleatório: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+4. No Apps Script: **Configurações do projeto (⚙️) → Propriedades do script → Adicionar propriedade**: nome `API_TOKEN`, valor = o token gerado.
+5. No editor, selecione a função `configurarAba` e clique em **Executar** para autorizar o acesso e criar a aba.
+6. **Implantar → Nova implantação → App da Web**, com *Executar como: **Eu*** e *Quem pode acessar: **Qualquer pessoa***.
+7. Copie a URL terminada em `/exec` para `APPS_SCRIPT_URL` no `.env` e o mesmo token para `APPS_SCRIPT_TOKEN`.
+8. Reinicie o servidor (`npm start`).
+
+> **Alterou o `Codigo.gs`?** Use **Implantar → Gerenciar implantações → Editar (✏️) → Versão: Nova versão** para manter a mesma URL.
+
+### Segurança em produção
+
+- Configure as variáveis do `.env` no **painel da hospedagem** (não suba o `.env` para o GitHub).
+- Sirva o site apenas por **HTTPS**.
+- Se o token vazar, troque `API_TOKEN` no Apps Script e `APPS_SCRIPT_TOKEN` no servidor.
+- A planilha contém nomes de participantes: mantenha o compartilhamento restrito à equipe (LGPD).
 
 ## 👩‍🏫 Como adicionar oficinas e critérios
 

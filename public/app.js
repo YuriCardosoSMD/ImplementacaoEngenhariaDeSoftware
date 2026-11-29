@@ -170,36 +170,28 @@
       escala,
       filtrosAvaliacao,
       comentarios: /** @type {Comentario[]} */ ([]),
+      nomesParticipantes: /** @type {string[]} */ ([]),
     };
   })();
 
-  // ===== data/participantes.js =====
+  // ===== data/comentariosBolsista.js =====
 
   /**
-   * @typedef {object} Participante
+   * Comentário de um bolsista sobre um participante, salvo na aba
+   * "Comentarios_Bolsistas" da planilha (via server.js → Apps Script).
+   *
+   * @typedef {object} ComentarioBolsista
    * @property {string} id
-   * @property {string} nome
-   * @property {number} oficina
-   * @property {string} [comentario] Comentário inicial (opcional). Edições do bolsista ficam no localStorage.
+   * @property {string} criadoEm ISO 8601
+   * @property {string} atualizadoEm ISO 8601
+   * @property {string} participante
+   * @property {string} oficina Nome completo da oficina (ex.: "Oficina 1 - Tema ABC")
+   * @property {string} comentario
    */
 
-  const LOREM_PARTICIPANTE =
-    'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.';
+  /** @typedef {{ participante: string, oficina: string, comentario: string }} DadosComentarioBolsista */
 
-  /**
-   * Dados de exemplo para a página de participantes.
-   * Substitua pela lista real (ex.: vinda da planilha) quando disponível.
-   * @type {Participante[]}
-   */
-  const PARTICIPANTES_EXEMPLO = [
-    { id: 'p01', nome: 'Maria da Silva Moura', oficina: 1, comentario: LOREM_PARTICIPANTE },
-    { id: 'p02', nome: 'Ana Clara Nogueira', oficina: 1, comentario: LOREM_PARTICIPANTE },
-    { id: 'p03', nome: 'Mario de Jesus Mourão', oficina: 1 },
-    { id: 'p04', nome: 'João Batista Barros de Freitas da Silva', oficina: 4 },
-    { id: 'p05', nome: 'Francisca Lima Rocha', oficina: 2 },
-    { id: 'p06', nome: 'Pedro Henrique Sales', oficina: 3, comentario: LOREM_PARTICIPANTE },
-    { id: 'p07', nome: 'Luiza Fernandes Pinto', oficina: 3 },
-  ];
+  const LIMITES_COMENTARIO_BOLSISTA = { participante: 120, oficina: 200, comentario: 2000 };
 
   // ===== utils/estatisticas.js =====
 
@@ -303,9 +295,10 @@
    * @property {EscalaNotas} escala
    * @property {Avaliacao[]} filtrosAvaliacao
    * @property {Comentario[]} comentarios
+   * @property {string[]} nomesParticipantes Nomes informados nas respostas (sugestões na página de participantes)
    */
 
-  const CACHE_KEY_PREFIX = 'ufc-comunidade:forms-cache:v2:';
+  const CACHE_KEY_PREFIX = 'ufc-comunidade:forms-cache:v3:';
   const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutos
 
   const CORES_ORIGEM = {
@@ -334,7 +327,8 @@
         !payload ||
         Date.now() - payload.timestamp > CACHE_TTL_MS ||
         !payload.dados?.escala ||
-        !Array.isArray(payload.dados?.criterios)
+        !Array.isArray(payload.dados?.criterios) ||
+        !Array.isArray(payload.dados?.nomesParticipantes)
       ) {
         window.sessionStorage.removeItem(chave);
         return null;
@@ -840,9 +834,18 @@
 
     const comentarios = [];
     const participantesIdentificados = new Set();
+    /** @type {Map<string, string>} nome em minúsculas -> nome como escrito */
+    const nomesParticipantes = new Map();
     let possuiCampoIdentificacao = false;
 
     registros.forEach((reg, index) => {
+      if (colunasConhecidas.nome) {
+        const nome = String(reg[colunasConhecidas.nome] ?? '').trim();
+        if (nome && !nomesParticipantes.has(nome.toLowerCase())) {
+          nomesParticipantes.set(nome.toLowerCase(), nome);
+        }
+      }
+
       const idAluno =
         (colunasConhecidas.nome ? String(reg[colunasConhecidas.nome] ?? '').trim() : '') ||
         obterValorPorPalavraChave(reg, [
@@ -986,6 +989,9 @@
       escala,
       filtrosAvaliacao,
       comentarios,
+      nomesParticipantes: Array.from(nomesParticipantes.values()).sort((a, b) =>
+        a.localeCompare(b, 'pt-BR')
+      ),
     };
 
     salvarCache(chaveCache, resultado);
@@ -993,62 +999,156 @@
     return resultado;
   }
 
-  // ===== useComentariosBolsista.js =====
+  // ===== services/comentariosBolsistaService.js =====
 
-  const COMENTARIOS_STORAGE_KEY = 'ufc-comunidade:comentarios-bolsista';
-
-  /** @typedef {Record<string, string>} ComentariosBolsista */
-
-  /** @returns {ComentariosBolsista} */
-  function carregarComentariosBolsista() {
-    try {
-      const salvo = window.localStorage.getItem(COMENTARIOS_STORAGE_KEY);
-      const dados = salvo ? JSON.parse(salvo) : {};
-      return dados && typeof dados === 'object' ? dados : {};
-    } catch (erro) {
-      console.error('Não foi possível recuperar os comentários do bolsista:', erro);
-      return {};
-    }
-  }
-
-  /** @param {ComentariosBolsista} comentarios */
-  function persistirComentariosBolsista(comentarios) {
-    try {
-      window.localStorage.setItem(COMENTARIOS_STORAGE_KEY, JSON.stringify(comentarios));
-    } catch (erro) {
-      console.error('Não foi possível salvar os comentários do bolsista:', erro);
+  class ErroApi extends Error {
+    /**
+     * @param {string} mensagem
+     * @param {number} status
+     */
+    constructor(mensagem, status) {
+      super(mensagem);
+      this.status = status;
     }
   }
 
   /**
-   * Guarda os comentários do bolsista por participante (chave = id do participante)
-   * no localStorage do navegador.
-   *
-   * @param {ComentariosBolsista} [iniciais]
-   * @param {() => void} [aoMudar]
+   * @param {'GET' | 'POST' | 'PUT' | 'DELETE'} metodo
+   * @param {string} caminho
+   * @param {object} [corpo]
    */
-  function useComentariosBolsista(iniciais = {}, aoMudar) {
-    /** @type {ComentariosBolsista} */
-    let comentarios = { ...iniciais, ...carregarComentariosBolsista() };
-    persistirComentariosBolsista(comentarios);
+  async function requisitarApi(metodo, caminho, corpo) {
+    let resposta;
+    try {
+      resposta = await fetch(caminho, {
+        method: metodo,
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: corpo ? JSON.stringify(corpo) : undefined,
+      });
+    } catch {
+      throw new ErroApi('Sem conexão com o servidor. Verifique sua internet.', 0);
+    }
+
+    let dados = null;
+    try {
+      dados = await resposta.json();
+    } catch {
+      dados = null;
+    }
+    if (!resposta.ok) {
+      throw new ErroApi(dados?.erro || `Erro ${resposta.status} ao falar com o servidor.`, resposta.status);
+    }
+    return dados ?? {};
+  }
+
+  const comentariosBolsistaApi = {
+    /** @returns {Promise<ComentarioBolsista[]>} */
+    listar: () => requisitarApi('GET', '/api/comentarios').then((d) => d.comentarios ?? []),
+    /** @param {DadosComentarioBolsista} dados @returns {Promise<ComentarioBolsista>} */
+    criar: (dados) => requisitarApi('POST', '/api/comentarios', dados).then((d) => d.comentario),
+    /** @param {string} id @param {DadosComentarioBolsista} dados @returns {Promise<ComentarioBolsista>} */
+    editar: (id, dados) =>
+      requisitarApi('PUT', `/api/comentarios/${encodeURIComponent(id)}`, dados).then((d) => d.comentario),
+    /** @param {string} id */
+    excluir: (id) => requisitarApi('DELETE', `/api/comentarios/${encodeURIComponent(id)}`),
+  };
+
+  // ===== useComentariosBolsista.js =====
+
+  /** @param {ComentarioBolsista[]} lista */
+  function ordenarComentarios(lista) {
+    return [...lista].sort((a, b) => String(b.criadoEm).localeCompare(String(a.criadoEm)));
+  }
+
+  /**
+   * Estado dos comentários dos bolsistas (lista, carregamento e mensagens).
+   * @param {() => void} aoMudar
+   */
+  function useComentariosBolsista(aoMudar) {
+    const estado = {
+      /** @type {ComentarioBolsista[]} */
+      comentarios: [],
+      carregando: false,
+      salvando: false,
+      /** @type {string} */
+      erro: '',
+      /** @type {string} */
+      mensagem: '',
+    };
+
+    function definirEstado(parcial) {
+      Object.assign(estado, parcial);
+      aoMudar();
+    }
+
+    function tratarErro(erro) {
+      const texto = erro instanceof Error ? erro.message : String(erro);
+      definirEstado({ erro: texto, mensagem: '' });
+    }
+
+    async function carregar() {
+      definirEstado({ carregando: true, erro: '' });
+      try {
+        const lista = await comentariosBolsistaApi.listar();
+        definirEstado({ comentarios: ordenarComentarios(lista) });
+      } catch (erro) {
+        tratarErro(erro);
+      } finally {
+        definirEstado({ carregando: false });
+      }
+    }
 
     /**
-     * @param {string} id
-     * @param {string} texto
+     * Executa uma operação de escrita. Retorna true em caso de sucesso.
+     * @param {() => Promise<void>} operacao
+     * @param {string} mensagemSucesso
      */
-    function salvarComentario(id, texto) {
-      const limpo = texto.trim();
-      if ((comentarios[id] ?? '') === limpo) return;
-      // Mantém a chave mesmo vazia para que um comentário apagado
-      // não volte a aparecer a partir dos dados iniciais.
-      comentarios = { ...comentarios, [id]: limpo };
-      persistirComentariosBolsista(comentarios);
-      aoMudar?.();
+    async function escrever(operacao, mensagemSucesso) {
+      if (estado.salvando) return false;
+      definirEstado({ salvando: true, erro: '', mensagem: '' });
+      try {
+        await operacao();
+        definirEstado({ mensagem: mensagemSucesso });
+        return true;
+      } catch (erro) {
+        tratarErro(erro);
+        return false;
+      } finally {
+        definirEstado({ salvando: false });
+      }
+    }
+
+    /** @param {DadosComentarioBolsista} dados */
+    function adicionar(dados) {
+      return escrever(async () => {
+        const novo = await comentariosBolsistaApi.criar(dados);
+        estado.comentarios = ordenarComentarios([novo, ...estado.comentarios]);
+      }, 'Comentário adicionado e salvo na planilha.');
+    }
+
+    /** @param {string} id @param {DadosComentarioBolsista} dados */
+    function editar(id, dados) {
+      return escrever(async () => {
+        const atualizado = await comentariosBolsistaApi.editar(id, dados);
+        estado.comentarios = estado.comentarios.map((c) => (c.id === id ? atualizado : c));
+      }, 'Comentário atualizado na planilha.');
+    }
+
+    /** @param {string} id */
+    function excluir(id) {
+      return escrever(async () => {
+        await comentariosBolsistaApi.excluir(id);
+        estado.comentarios = estado.comentarios.filter((c) => c.id !== id);
+      }, 'Comentário excluído da planilha.');
     }
 
     return {
-      obterComentarios: () => comentarios,
-      salvarComentario,
+      obterEstado: () => estado,
+      carregar,
+      adicionar,
+      editar,
+      excluir,
     };
   }
 
@@ -1105,6 +1205,7 @@
         escala: dadosDashboardPadrao.escala,
         filtrosAvaliacao: dadosDashboardPadrao.filtrosAvaliacao,
         comentarios: dadosDashboardPadrao.comentarios,
+        nomesParticipantes: dadosDashboardPadrao.nomesParticipantes,
       },
       carregando: true,
       /** @type {string | null} */
@@ -1181,6 +1282,7 @@
       const { dataOficina, participantesPorFiltro, carregando, erroConexao } = estado;
       const { resumo, origemParticipantes, criterios, escala, filtrosAvaliacao, comentarios } =
         estado.dados;
+      const nomesParticipantes = estado.dados.nomesParticipantes ?? [];
 
       const selecionado =
         filtrosAvaliacao.find((f) => f.id === estado.filtro) ?? filtrosAvaliacao[0];
@@ -1255,6 +1357,7 @@
         mediana,
         nivel,
         comentariosFiltrados,
+        nomesParticipantes,
         maxHorizontal,
         passoHorizontal,
         maxVertical,
@@ -1807,116 +1910,235 @@
     return raiz;
   }
 
+  // ===== components/FormularioComentario.js =====
+
+  let contadorFormularios = 0;
+
+  /**
+   * Formulário para adicionar/editar comentário: participante, oficina e comentário.
+   *
+   * @param {object} props
+   * @param {(dados: DadosComentarioBolsista, id: string | null) => Promise<boolean>} props.onSalvar
+   * @param {() => void} props.onCancelar
+   */
+  function FormularioComentario({ onSalvar, onCancelar }) {
+    const sufixo = ++contadorFormularios;
+    /** @type {string | null} */
+    let idEmEdicao = null;
+    let oficinasDisponiveis = /** @type {string[]} */ ([]);
+
+    const form = document.createElement('form');
+    form.className = 'part-card part-form';
+    form.noValidate = true;
+    form.hidden = true;
+
+    const titulo = document.createElement('h2');
+    titulo.className = 'part-card-titulo';
+    titulo.tabIndex = -1;
+
+    // Participante (com sugestões dos nomes que responderam o formulário)
+    const listaNomes = document.createElement('datalist');
+    listaNomes.id = `lista-nomes-participantes-${sufixo}`;
+
+    const labelNome = document.createElement('label');
+    labelNome.className = 'part-campo';
+    const spanNome = document.createElement('span');
+    spanNome.textContent = 'Nome do participante';
+    const inputNome = document.createElement('input');
+    inputNome.type = 'text';
+    inputNome.required = true;
+    inputNome.maxLength = LIMITES_COMENTARIO_BOLSISTA.participante;
+    inputNome.autocomplete = 'off';
+    inputNome.setAttribute('list', listaNomes.id);
+    labelNome.append(spanNome, inputNome, listaNomes);
+
+    // Oficina
+    const labelOficina = document.createElement('label');
+    labelOficina.className = 'part-campo';
+    const spanOficina = document.createElement('span');
+    spanOficina.textContent = 'Oficina';
+    const selectOficina = document.createElement('select');
+    selectOficina.required = true;
+    labelOficina.append(spanOficina, selectOficina);
+
+    // Comentário
+    const labelComentario = document.createElement('label');
+    labelComentario.className = 'part-campo part-campo--largo';
+    const spanComentario = document.createElement('span');
+    spanComentario.textContent = 'Comentário';
+    const textarea = document.createElement('textarea');
+    textarea.rows = 4;
+    textarea.required = true;
+    textarea.maxLength = LIMITES_COMENTARIO_BOLSISTA.comentario;
+    const contador = document.createElement('small');
+    contador.className = 'part-contador';
+    contador.setAttribute('aria-hidden', 'true');
+    labelComentario.append(spanComentario, textarea, contador);
+
+    const erro = document.createElement('p');
+    erro.className = 'part-erro-campo';
+    erro.setAttribute('role', 'alert');
+
+    const acoes = document.createElement('div');
+    acoes.className = 'part-form-acoes';
+    const botaoCancelar = document.createElement('button');
+    botaoCancelar.type = 'button';
+    botaoCancelar.className = 'part-btn';
+    botaoCancelar.textContent = 'Cancelar';
+    const botaoSalvar = document.createElement('button');
+    botaoSalvar.type = 'submit';
+    botaoSalvar.className = 'part-btn part-btn--primario';
+    acoes.append(botaoCancelar, botaoSalvar);
+
+    const campos = document.createElement('div');
+    campos.className = 'part-form-campos';
+    campos.append(labelNome, labelOficina, labelComentario);
+
+    form.append(titulo, campos, erro, acoes);
+
+    function atualizarContador() {
+      contador.textContent = `${textarea.value.length}/${LIMITES_COMENTARIO_BOLSISTA.comentario}`;
+    }
+    textarea.addEventListener('input', atualizarContador);
+
+    /** Preenche o select de oficinas, preservando uma oficina antiga que não exista mais. */
+    function preencherOficinas(selecionada = selectOficina.value) {
+      const opcoes = [...oficinasDisponiveis];
+      if (selecionada && !opcoes.includes(selecionada)) opcoes.push(selecionada);
+
+      const vazia = document.createElement('option');
+      vazia.value = '';
+      vazia.textContent = opcoes.length ? 'Selecione a oficina' : 'Nenhuma oficina carregada';
+      selectOficina.replaceChildren(
+        vazia,
+        ...opcoes.map((nome) => {
+          const opt = document.createElement('option');
+          opt.value = nome;
+          opt.textContent = nome;
+          return opt;
+        })
+      );
+      selectOficina.value = selecionada;
+    }
+
+    botaoCancelar.addEventListener('click', () => onCancelar());
+    form.addEventListener('keydown', (evento) => {
+      if (evento.key === 'Escape') onCancelar();
+    });
+
+    form.addEventListener('submit', async (evento) => {
+      evento.preventDefault();
+      const dados = {
+        participante: inputNome.value.trim(),
+        oficina: selectOficina.value.trim(),
+        comentario: textarea.value.trim(),
+      };
+      if (!dados.participante) {
+        erro.textContent = 'Informe o nome do participante.';
+        inputNome.focus();
+        return;
+      }
+      if (!dados.oficina) {
+        erro.textContent = 'Selecione a oficina.';
+        selectOficina.focus();
+        return;
+      }
+      if (!dados.comentario) {
+        erro.textContent = 'Escreva o comentário.';
+        textarea.focus();
+        return;
+      }
+      erro.textContent = '';
+      await onSalvar(dados, idEmEdicao);
+    });
+
+    /** @param {ComentarioBolsista} [comentario] Se informado, abre em modo de edição. */
+    form.abrir = (comentario) => {
+      idEmEdicao = comentario?.id ?? null;
+      titulo.textContent = comentario ? 'Editar comentário' : 'Novo comentário';
+      botaoSalvar.dataset.rotulo = comentario ? 'Salvar alterações' : 'Salvar comentário';
+      botaoSalvar.textContent = botaoSalvar.dataset.rotulo;
+      inputNome.value = comentario?.participante ?? '';
+      textarea.value = comentario?.comentario ?? '';
+      preencherOficinas(comentario?.oficina ?? '');
+      atualizarContador();
+      erro.textContent = '';
+      form.hidden = false;
+      inputNome.focus();
+    };
+
+    form.fechar = () => {
+      idEmEdicao = null;
+      form.hidden = true;
+      form.reset();
+      erro.textContent = '';
+    };
+
+    form.estaAberto = () => !form.hidden;
+
+    /** @param {{ oficinas: string[], nomes: string[], salvando: boolean }} props */
+    form.atualizar = ({ oficinas, nomes, salvando }) => {
+      if (oficinas.join('\n') !== oficinasDisponiveis.join('\n')) {
+        oficinasDisponiveis = oficinas;
+        preencherOficinas();
+      }
+      if (listaNomes.dataset.chave !== nomes.join('\n')) {
+        listaNomes.dataset.chave = nomes.join('\n');
+        listaNomes.replaceChildren(
+          ...nomes.map((nome) => {
+            const opt = document.createElement('option');
+            opt.value = nome;
+            return opt;
+          })
+        );
+      }
+      for (const el of [inputNome, selectOficina, textarea, botaoCancelar, botaoSalvar]) {
+        el.disabled = salvando;
+      }
+      botaoSalvar.textContent = salvando ? 'Salvando...' : botaoSalvar.dataset.rotulo ?? 'Salvar';
+    };
+
+    return form;
+  }
+
   // ===== components/ParticipantsTable.js =====
 
   /**
-   * Campo de comentário de um participante.
+   * Tabela dos comentários dos bolsistas com ações de editar e excluir.
    *
    * @param {object} props
-   * @param {Participante} props.participante
-   * @param {string} props.valor
-   * @param {(id: string, texto: string) => void} props.onSalvar
-   */
-  function ComentarioCell({ participante, valor, onSalvar }) {
-    let valorAtual = valor;
-
-    const campo = document.createElement('textarea');
-    campo.className = 'comentario-input';
-    campo.rows = 3;
-    campo.placeholder = 'Adicionar comentário...';
-    campo.setAttribute('aria-label', `Comentário do bolsista sobre ${participante.nome}`);
-    campo.value = valor;
-    campo.addEventListener('blur', () => onSalvar(participante.id, campo.value));
-
-    campo.atualizar = ({ valor: novoValor }) => {
-      if (novoValor === valorAtual) return;
-      valorAtual = novoValor;
-      if (campo.value !== novoValor) campo.value = novoValor;
-    };
-
-    return campo;
-  }
-
-  /**
-   * Tabela de participantes com o comentário do bolsista de cada um.
-   *
-   * @param {object} props
-   * @param {Participante[]} props.participantes
-   * @param {ComentariosBolsista} props.comentarios
-   * @param {(id: string, texto: string) => void} props.onComentarioChange
+   * @param {ComentarioBolsista[]} props.comentarios
+   * @param {(c: ComentarioBolsista) => void} props.onEditar
+   * @param {(c: ComentarioBolsista) => void} props.onExcluir
    * @param {number} [props.limite]
    */
-  function ParticipantsTable({
-    participantes,
-    comentarios,
-    onComentarioChange,
-    limite = 4,
-  }) {
-    let mostrarTodos = true;
+  function ParticipantsTable({ comentarios, onEditar, onExcluir, limite = 10 }) {
     let verTodos = false;
-    let atuais = { participantes, comentarios };
-
-    /** @type {Map<string, { linha: HTMLElement, campo: ReturnType<typeof ComentarioCell> }>} */
-    const linhas = new Map();
-
-    const interruptor = document.createElement('button');
-    interruptor.type = 'button';
-    interruptor.setAttribute('role', 'switch');
-    interruptor.setAttribute(
-      'aria-label',
-      'Mostrar todos os participantes (desligado: apenas sem comentário)'
-    );
-    const thumb = document.createElement('span');
-    thumb.className = 'switch-thumb';
-    thumb.setAttribute('aria-hidden', 'true');
-    interruptor.append(thumb);
-    interruptor.addEventListener('click', () => {
-      mostrarTodos = !mostrarTodos;
-      renderizar();
-    });
+    let atuais = { comentarios, ocupado: false, carregando: false };
 
     const raiz = document.createElement('div');
     raiz.className = 'participantes';
 
     const tabelaWrap = document.createElement('div');
     tabelaWrap.className = 'part-tabela-wrap';
-
     const tabela = document.createElement('table');
     tabela.className = 'part-tabela';
 
     const thead = document.createElement('thead');
     const trHead = document.createElement('tr');
-
-    const thParticipante = document.createElement('th');
-    thParticipante.scope = 'col';
-    thParticipante.className = 'part-nome';
-    thParticipante.textContent = 'Participante';
-
-    const thOficina = document.createElement('th');
-    thOficina.scope = 'col';
-    thOficina.className = 'part-oficina';
-    thOficina.textContent = 'Oficina';
-
-    const thComentario = document.createElement('th');
-    thComentario.scope = 'col';
-
-    const thComentarioDiv = document.createElement('div');
-    thComentarioDiv.className = 'part-th-comentario';
-
-    const spanTituloComentario = document.createElement('span');
-    spanTituloComentario.textContent = 'Comentário do bolsista';
-
-    const labelSwitch = document.createElement('label');
-    labelSwitch.className = 'switch';
-
-    const spanSwitch = document.createElement('span');
-    spanSwitch.className = 'switch-label';
-    spanSwitch.textContent = 'Todos';
-
-    labelSwitch.append(spanSwitch, interruptor);
-    thComentarioDiv.append(spanTituloComentario, labelSwitch);
-    thComentario.append(thComentarioDiv);
-    trHead.append(thParticipante, thOficina, thComentario);
+    const cabecalhos = [
+      ['Participante', 'part-nome'],
+      ['Oficina', 'part-oficina'],
+      ['Comentário do bolsista', ''],
+      ['Ações', 'part-acoes-col'],
+    ];
+    for (const [texto, classe] of cabecalhos) {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      if (classe) th.className = classe;
+      th.textContent = texto;
+      trHead.append(th);
+    }
     thead.append(trHead);
 
     const corpo = document.createElement('tbody');
@@ -1926,98 +2148,105 @@
 
     const textoBotao = document.createTextNode('');
     const seta = criarSeta();
-    const botao = document.createElement('button');
-    botao.type = 'button';
-    botao.className = 'ver-todos ver-todos--lg';
-    botao.append(textoBotao, seta);
-    botao.addEventListener('click', () => {
+    const botaoVerTodos = document.createElement('button');
+    botaoVerTodos.type = 'button';
+    botaoVerTodos.className = 'ver-todos ver-todos--lg';
+    botaoVerTodos.append(textoBotao, seta);
+    botaoVerTodos.addEventListener('click', () => {
       verTodos = !verTodos;
       renderizar();
     });
 
-    /**
-     * @param {Participante} p
-     * @param {string} valor
-     */
-    function criarLinha(p, valor) {
+    function formatarData(iso) {
+      const data = new Date(iso);
+      return Number.isNaN(data.getTime())
+        ? ''
+        : data.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+    }
+
+    /** @param {ComentarioBolsista} c */
+    function criarLinha(c) {
       const linha = document.createElement('tr');
 
       const nome = document.createElement('th');
       nome.scope = 'row';
       nome.className = 'part-nome';
-      nome.textContent = p.nome;
+      nome.textContent = c.participante;
 
       const oficina = document.createElement('td');
       oficina.className = 'part-oficina';
-      oficina.textContent = String(p.oficina);
+      oficina.textContent = c.oficina;
 
-      const tdCampo = document.createElement('td');
-      const campo = ComentarioCell({ participante: p, valor, onSalvar: onComentarioChange });
-      tdCampo.append(campo);
+      const tdComentario = document.createElement('td');
+      const texto = document.createElement('p');
+      texto.className = 'part-comentario-texto';
+      texto.textContent = c.comentario;
+      const data = document.createElement('small');
+      data.className = 'part-data';
+      const foiEditado = c.atualizadoEm && c.atualizadoEm !== c.criadoEm;
+      data.textContent = foiEditado
+        ? `Editado em ${formatarData(c.atualizadoEm)}`
+        : `Adicionado em ${formatarData(c.criadoEm)}`;
+      tdComentario.append(texto, data);
 
-      linha.append(nome, oficina, tdCampo);
-      return { linha, campo };
+      const tdAcoes = document.createElement('td');
+      tdAcoes.className = 'part-acoes-col';
+      const acoes = document.createElement('div');
+      acoes.className = 'part-acoes-linha';
+
+      const botaoEditar = document.createElement('button');
+      botaoEditar.type = 'button';
+      botaoEditar.className = 'part-btn part-btn--pequeno';
+      botaoEditar.textContent = 'Editar';
+      botaoEditar.setAttribute('aria-label', `Editar comentário sobre ${c.participante}`);
+      botaoEditar.disabled = atuais.ocupado;
+      botaoEditar.addEventListener('click', () => onEditar(c));
+
+      const botaoExcluir = document.createElement('button');
+      botaoExcluir.type = 'button';
+      botaoExcluir.className = 'part-btn part-btn--pequeno part-btn--perigo';
+      botaoExcluir.textContent = 'Excluir';
+      botaoExcluir.setAttribute('aria-label', `Excluir comentário sobre ${c.participante}`);
+      botaoExcluir.disabled = atuais.ocupado;
+      botaoExcluir.addEventListener('click', () => onExcluir(c));
+
+      acoes.append(botaoEditar, botaoExcluir);
+      tdAcoes.append(acoes);
+
+      linha.append(nome, oficina, tdComentario, tdAcoes);
+      return linha;
     }
 
     function renderizar() {
-      const { participantes: todos, comentarios: salvos } = atuais;
-
-      interruptor.className = `switch-track ${mostrarTodos ? 'ligado' : ''}`;
-      interruptor.setAttribute('aria-checked', String(mostrarTodos));
-
-      const filtrados = mostrarTodos ? todos : todos.filter((p) => !salvos[p.id]);
-      const lista = verTodos ? filtrados : filtrados.slice(0, limite);
+      const { comentarios: todos, carregando } = atuais;
+      const lista = verTodos ? todos : todos.slice(0, limite);
 
       if (lista.length === 0) {
-        linhas.clear();
         const tr = document.createElement('tr');
         const td = document.createElement('td');
-        td.colSpan = 3;
+        td.colSpan = 4;
         td.className = 'part-vazio';
-        td.textContent = mostrarTodos
-          ? 'Nenhum participante encontrado.'
-          : 'Todos os participantes já possuem comentário.';
+        td.textContent = carregando
+          ? 'Carregando comentários...'
+          : 'Nenhum comentário ainda. Use "Adicionar comentário" para registrar o primeiro.';
         tr.append(td);
         corpo.replaceChildren(tr);
       } else {
-        const ids = new Set(lista.map((p) => p.id));
-        const mantidas = new Set();
-        for (const [id, item] of linhas) {
-          if (ids.has(id)) mantidas.add(item.linha);
-          else linhas.delete(id);
-        }
-        for (const filho of [...corpo.children]) {
-          if (!mantidas.has(filho)) filho.remove();
-        }
-
-        lista.forEach((p, indice) => {
-          const valor = salvos[p.id] ?? '';
-          let item = linhas.get(p.id);
-
-          if (!item) {
-            item = criarLinha(p, valor);
-            linhas.set(p.id, item);
-          } else {
-            item.campo.atualizar({ valor });
-          }
-
-          const naPosicao = corpo.children[indice];
-          if (naPosicao !== item.linha) corpo.insertBefore(item.linha, naPosicao ?? null);
-        });
+        corpo.replaceChildren(...lista.map(criarLinha));
       }
 
-      if (filtrados.length > limite) {
-        botao.setAttribute('aria-expanded', String(verTodos));
-        textoBotao.data = verTodos ? 'Ver menos' : 'Ver todos os participantes';
+      if (todos.length > limite) {
+        botaoVerTodos.setAttribute('aria-expanded', String(verTodos));
+        textoBotao.data = verTodos ? 'Ver menos' : `Ver todos os comentários (${todos.length})`;
         seta.style.transform = verTodos ? 'rotate(-90deg)' : 'none';
-        if (botao.parentNode !== raiz) raiz.append(botao);
+        if (botaoVerTodos.parentNode !== raiz) raiz.append(botaoVerTodos);
       } else {
-        botao.remove();
+        botaoVerTodos.remove();
       }
     }
 
     raiz.atualizar = (novos) => {
-      atuais = novos;
+      atuais = { ...atuais, ...novos };
       renderizar();
     };
 
@@ -2028,6 +2257,8 @@
   // ===== app.js (Lógica da página Dashboard) =====
 
   function iniciarPaginaDashboard(main) {
+    /** @type {Set<(e: any) => void>} */
+    const ouvintes = new Set();
     const dashboard = useDashboardData(renderizarDashboard);
     const estado = dashboard.obterEstado();
 
@@ -2151,32 +2382,118 @@
 
       cardNivel.atualizar({ nivel: e.nivel });
       tabelaComentarios.atualizar({ comentarios: e.comentariosFiltrados });
+
+      for (const ouvinte of ouvintes) ouvinte(e);
     }
 
     renderizarDashboard();
     dashboard.iniciar();
+
+    // Permite que a página de participantes reaproveite oficinas e nomes da planilha.
+    return {
+      obterEstado: dashboard.obterEstado,
+      aoAtualizar(fn) {
+        ouvintes.add(fn);
+      },
+    };
   }
 
   // ===== participantes.js (Lógica da página Participantes) =====
 
-  function iniciarPaginaParticipantes(mainParticipantes) {
-    const participantes = PARTICIPANTES_EXEMPLO;
+  /**
+   * @param {HTMLElement} mainParticipantes
+   * @param {{ obterEstado: () => any, aoAtualizar: (fn: (e: any) => void) => void }} painel
+   */
+  function iniciarPaginaParticipantes(mainParticipantes, painel) {
+    const comentarios = useComentariosBolsista(renderizarParticipantes);
 
-    const iniciais = Object.fromEntries(
-      participantes.filter((p) => p.comentario).map((p) => [p.id, p.comentario ?? ''])
-    );
-    const comentariosBolsista = useComentariosBolsista(iniciais, renderizarParticipantes);
+    // Barra de ações
+    const barra = document.createElement('div');
+    barra.className = 'part-barra';
+
+    const botaoAdicionar = document.createElement('button');
+    botaoAdicionar.type = 'button';
+    botaoAdicionar.className = 'part-btn part-btn--primario';
+    botaoAdicionar.textContent = '+ Adicionar comentário';
+
+    const botaoAtualizar = document.createElement('button');
+    botaoAtualizar.type = 'button';
+    botaoAtualizar.className = 'part-btn';
+
+    barra.append(botaoAdicionar, botaoAtualizar);
+
+    // Mensagens (sucesso/erro) anunciadas por leitores de tela
+    const status = document.createElement('p');
+    status.className = 'part-status';
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
+
+    const formulario = FormularioComentario({
+      onSalvar: async (dados, id) => {
+        const ok = id ? await comentarios.editar(id, dados) : await comentarios.adicionar(dados);
+        if (ok) {
+          formulario.fechar();
+          botaoAdicionar.focus();
+        }
+        return ok;
+      },
+      onCancelar: () => {
+        formulario.fechar();
+        botaoAdicionar.focus();
+      },
+    });
 
     const tabela = ParticipantsTable({
-      participantes,
-      comentarios: comentariosBolsista.obterComentarios(),
-      onComentarioChange: comentariosBolsista.salvarComentario,
+      comentarios: [],
+      onEditar: (c) => {
+        formulario.abrir(c);
+        formulario.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      },
+      onExcluir: async (c) => {
+        const confirmou = window.confirm(
+          `Excluir o comentário sobre "${c.participante}" (${c.oficina})?\nEssa ação remove a linha da planilha.`
+        );
+        if (!confirmou) return;
+        await comentarios.excluir(c.id);
+      },
     });
-    mainParticipantes.append(tabela);
+
+    mainParticipantes.append(status, barra, formulario, tabela);
+
+    botaoAdicionar.addEventListener('click', () => formulario.abrir());
+    botaoAtualizar.addEventListener('click', () => comentarios.carregar());
+
+    /** Oficinas e nomes vêm das respostas do formulário (já carregadas pelo painel). */
+    function opcoesDoPainel() {
+      const e = painel.obterEstado();
+      return {
+        oficinas: e.filtrosAvaliacao.filter((f) => f.id !== 'geral').map((f) => f.nome),
+        nomes: e.nomesParticipantes ?? [],
+      };
+    }
 
     function renderizarParticipantes() {
-      tabela.atualizar({ participantes, comentarios: comentariosBolsista.obterComentarios() });
+      const e = comentarios.obterEstado();
+      const ocupado = e.carregando || e.salvando;
+
+      botaoAdicionar.disabled = ocupado;
+      botaoAtualizar.disabled = ocupado;
+      botaoAtualizar.textContent = e.carregando ? 'Atualizando...' : 'Atualizar lista';
+
+      status.textContent = e.erro || e.mensagem;
+      status.classList.toggle('part-status--erro', Boolean(e.erro));
+      status.hidden = !status.textContent;
+
+      formulario.atualizar({ ...opcoesDoPainel(), salvando: e.salvando });
+      tabela.atualizar({ comentarios: e.comentarios, ocupado, carregando: e.carregando });
     }
+
+    painel.aoAtualizar(() => {
+      formulario.atualizar({ ...opcoesDoPainel(), salvando: comentarios.obterEstado().salvando });
+    });
+
+    renderizarParticipantes();
+    comentarios.carregar();
 
     const titulo = mainParticipantes.querySelector('.pagina-header h1');
 
@@ -2193,8 +2510,8 @@
   const viewDashboard = document.getElementById('view-dashboard');
   const viewParticipantes = document.getElementById('view-participantes');
 
-  iniciarPaginaDashboard(viewDashboard);
-  const paginaParticipantes = iniciarPaginaParticipantes(viewParticipantes);
+  const painel = iniciarPaginaDashboard(viewDashboard);
+  const paginaParticipantes = iniciarPaginaParticipantes(viewParticipantes, painel);
 
   function atualizarRota(rolarParaTopo = false) {
     const hash = window.location.hash.toLowerCase();

@@ -23,3 +23,5 @@ node_modules
 *.njsproj
 *.sln
 *.sw?
+.backup-comentarios/
+.backup-sem-senha/
