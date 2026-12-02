@@ -76,15 +76,45 @@ body {
   font-size: 15px;
 }
 
-#view-dashboard .data-selects {
-  display: grid;
-  grid-template-columns: 1fr 2fr 1fr;
-  gap: 12px;
+#view-dashboard .data-oficina-topo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
-#view-dashboard .data-selects select {
+#view-dashboard .data-periodo {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#view-dashboard .data-linha {
+  display: grid;
+  grid-template-columns: minmax(104px, auto) minmax(72px, 1fr) minmax(84px, 2fr) minmax(82px, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+
+#view-dashboard .data-rotulo {
+  display: inline-flex;
+  align-items: center;
   height: 32px;
   padding: 0 12px;
+  border: 1px solid var(--fill-primary);
+  border-radius: 8px;
+  background: var(--bg-grouped);
+  color: var(--label-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+#view-dashboard .data-linha select {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
   border: 1px solid var(--fill-primary);
   border-radius: 8px;
   background: var(--bg-grouped);
@@ -93,7 +123,17 @@ body {
   font-size: 12px;
 }
 
-#view-dashboard .data-selects select:focus-visible,
+#view-dashboard .data-erro {
+  color: var(--red);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+#view-dashboard .data-erro:empty {
+  display: none;
+}
+
+#view-dashboard .data-linha select:focus-visible,
 #view-dashboard .filtro-btn:focus-visible,
 .ver-todos:focus-visible {
   outline: 2px solid var(--indigo);
@@ -323,6 +363,16 @@ body {
 
 @media (max-width: 600px) {
   .dashboard { width: min(100% - 32px, 1200px); padding-top: 24px; }
+  #view-dashboard .data-linha {
+    grid-template-columns: minmax(66px, 1fr) minmax(76px, 2fr) minmax(76px, 1fr);
+    gap: 8px;
+  }
+  #view-dashboard .data-rotulo {
+    grid-column: 1 / -1;
+  }
+  #view-dashboard .data-linha select {
+    padding: 0 6px;
+  }
   #view-dashboard .stats,
   #view-dashboard .estatisticas { grid-template-columns: repeat(3, 1fr); gap: 6px; }
   #view-dashboard .stats > :last-child,

@@ -170,6 +170,7 @@
       filtrosAvaliacao,
       comentarios: /** @type {Comentario[]} */ ([]),
       nomesParticipantes: /** @type {string[]} */ ([]),
+      todasOficinas: /** @type {string[]} */ ([]),
     };
   })();
 
@@ -287,6 +288,13 @@
    */
 
   /**
+   * @typedef {object} TabelaBrutaForms
+   * @property {string[]} cabecalhos
+   * @property {Registro[]} registros
+   * @property {string[]} oficinasConfiguradas
+   */
+
+  /**
    * @typedef {object} DadosForms
    * @property {Resumo} resumo
    * @property {OrigemParticipante[]} origemParticipantes
@@ -295,9 +303,10 @@
    * @property {Avaliacao[]} filtrosAvaliacao
    * @property {Comentario[]} comentarios
    * @property {string[]} nomesParticipantes Nomes informados nas respostas (sugestões na página de participantes)
+   * @property {string[]} [todasOficinas] Lista completa de oficinas sem filtro de período
    */
 
-  const CACHE_KEY_PREFIX = 'ufc-comunidade:forms-cache:v3:';
+  const CACHE_KEY_PREFIX = 'ufc-comunidade:forms-cache:v4:';
   const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutos
 
   const CORES_ORIGEM = {
@@ -315,7 +324,7 @@
     return `${CACHE_KEY_PREFIX}${urls.join('|')}::${oficinasCsvUrl}`;
   }
 
-  /** @returns {DadosForms | null} */
+  /** @returns {TabelaBrutaForms | null} */
   function lerCache(chave) {
     try {
       const salvo = window.sessionStorage.getItem(chave);
@@ -325,9 +334,9 @@
       if (
         !payload ||
         Date.now() - payload.timestamp > CACHE_TTL_MS ||
-        !payload.dados?.escala ||
-        !Array.isArray(payload.dados?.criterios) ||
-        !Array.isArray(payload.dados?.nomesParticipantes)
+        !Array.isArray(payload.dados?.cabecalhos) ||
+        !Array.isArray(payload.dados?.registros) ||
+        !Array.isArray(payload.dados?.oficinasConfiguradas)
       ) {
         window.sessionStorage.removeItem(chave);
         return null;
@@ -340,7 +349,7 @@
     }
   }
 
-  /** @param {DadosForms} dados */
+  /** @param {TabelaBrutaForms} dados */
   function salvarCache(chave, dados) {
     try {
       const payload = {
@@ -351,6 +360,101 @@
     } catch (erro) {
       console.warn('Não foi possível salvar os dados em cache na sessão:', erro);
     }
+  }
+
+  /**
+   * Verifica se ano, mês e dia formam uma data real no calendário gregoriano.
+   *
+   * @param {number} ano
+   * @param {number} mes 1 a 12
+   * @param {number} dia 1 a 31
+   * @returns {boolean}
+   */
+  function ehDataCalendarioValida(ano, mes, dia) {
+    if (!Number.isInteger(ano) || !Number.isInteger(mes) || !Number.isInteger(dia)) return false;
+    if (ano < 1900 || ano > 9999 || mes < 1 || mes > 12 || dia < 1 || dia > 31) return false;
+    const data = new Date(Date.UTC(ano, mes - 1, dia));
+    return (
+      data.getUTCFullYear() === ano &&
+      data.getUTCMonth() === mes - 1 &&
+      data.getUTCDate() === dia
+    );
+  }
+
+  /**
+   * Formata ano, mês e dia no padrão ISO 'AAAA-MM-DD' caso a data exista.
+   *
+   * @param {number} ano
+   * @param {number} mes
+   * @param {number} dia
+   * @returns {string | null}
+   */
+  function formatarDataIso(ano, mes, dia) {
+    if (!ehDataCalendarioValida(ano, mes, dia)) return null;
+    return `${String(ano).padStart(4, '0')}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+  }
+
+  /**
+   * Verifica se uma string está no formato 'AAAA-MM-DD' e representa uma data real.
+   *
+   * @param {string} texto
+   * @returns {boolean}
+   */
+  function ehDataIsoValida(texto) {
+    if (typeof texto !== 'string') return false;
+    const match = texto.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) return false;
+    return ehDataCalendarioValida(Number(match[1]), Number(match[2]), Number(match[3]));
+  }
+
+  /**
+   * Valida o par de datas do período (existência no calendário e ordem inicial <= final).
+   *
+   * @param {string} dataInicial
+   * @param {string} dataFinal
+   * @returns {{ valido: boolean, erro: string }}
+   */
+  function validarPeriodo(dataInicial, dataFinal) {
+    const inicialInvalida = Boolean(dataInicial && !ehDataIsoValida(dataInicial));
+    const finalInvalida = Boolean(dataFinal && !ehDataIsoValida(dataFinal));
+
+    if (inicialInvalida && finalInvalida) {
+      return { valido: false, erro: 'Data inicial e data final inválidas.' };
+    }
+    if (inicialInvalida) {
+      return { valido: false, erro: 'Data inicial inválida.' };
+    }
+    if (finalInvalida) {
+      return { valido: false, erro: 'Data final inválida.' };
+    }
+    if (dataInicial && dataFinal && dataInicial > dataFinal) {
+      return { valido: false, erro: 'A data inicial não pode ser maior que a data final.' };
+    }
+    return { valido: true, erro: '' };
+  }
+
+  /**
+   * Faz o parse de uma data vinda da planilha nos formatos "dd/mm/aaaa",
+   * "dd/mm/aaaa hh:mm:ss" ou "aaaa-mm-dd", ignorando a parte da hora.
+   *
+   * @param {string | number | undefined} texto
+   * @returns {string | null} Data normalizada em 'AAAA-MM-DD' ou null se inválida/vazia.
+   */
+  function parseDataPlanilha(texto) {
+    const limpo = String(texto ?? '').trim();
+    if (!limpo) return null;
+
+    const matchBr = limpo.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$/);
+    if (matchBr) {
+      return formatarDataIso(Number(matchBr[3]), Number(matchBr[2]), Number(matchBr[1]));
+    }
+
+    const matchIso = limpo.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/);
+    if (matchIso) {
+      return formatarDataIso(Number(matchIso[1]), Number(matchIso[2]), Number(matchIso[3]));
+    }
+
+    return null;
   }
 
   /**
@@ -494,6 +598,11 @@
    * @param {string[]} cabecalhos
    */
   function mapearColunasConhecidas(cabecalhos) {
+    const dataOficina = encontrarColuna(
+      cabecalhos,
+      ['data da oficina', 'data oficina'],
+      ['data da oficina']
+    );
     const dataHora = encontrarColuna(
       cabecalhos,
       ['carimbo de data/hora', 'data/hora', 'timestamp', 'data'],
@@ -520,8 +629,8 @@
       ['qual seu nome', 'seu nome', 'nome completo', 'nome do participante']
     );
 
-    const conjunto = new Set([dataHora, origem, oficina, comentario, nome].filter(Boolean));
-    return { dataHora, origem, oficina, comentario, nome, conjunto };
+    const conjunto = new Set([dataOficina, dataHora, origem, oficina, comentario, nome].filter(Boolean));
+    return { dataOficina, dataHora, origem, oficina, comentario, nome, conjunto };
   }
 
   /**
@@ -538,6 +647,7 @@
 
     const minusculo = limpo.toLowerCase();
     const padroesConhecidos = [
+      'data da oficina',
       'carimbo de data',
       'data/hora',
       'timestamp',
@@ -772,22 +882,22 @@
   }
 
   /**
-   * Busca as respostas do Google Forms (CSV publicado do Sheets ou JSON),
-   * detecta dinamicamente oficinas, critérios e escala, e salva o resultado em cache na sessão.
+   * Busca a tabela bruta do Google Forms (CSV publicado do Sheets ou JSON) e as oficinas
+   * configuradas, salvando apenas os dados brutos em cache na sessão.
    *
    * @param {string | string[]} urls
    * @param {boolean} [ignorarCache]
    * @param {string} [oficinasCsvUrl]
-   * @returns {Promise<DadosForms>}
+   * @returns {Promise<TabelaBrutaForms>}
    */
-  async function buscarDadosDoForms(urls, ignorarCache = false, oficinasCsvUrl = '') {
+  async function buscarTabelaBruta(urls, ignorarCache = false, oficinasCsvUrl = '') {
     const listaUrls = Array.isArray(urls) ? urls : [urls];
     const chaveCache = obterCacheKey(listaUrls, oficinasCsvUrl);
 
     if (!ignorarCache) {
-      const dadosEmCache = lerCache(chaveCache);
-      if (dadosEmCache) {
-        return dadosEmCache;
+      const tabelaEmCache = lerCache(chaveCache);
+      if (tabelaEmCache) {
+        return tabelaEmCache;
       }
     }
 
@@ -795,6 +905,34 @@
       tentarBuscarTabela(listaUrls),
       buscarOficinasConfiguradas(oficinasCsvUrl),
     ]);
+
+    /** @type {TabelaBrutaForms} */
+    const tabela = {
+      cabecalhos,
+      registros,
+      oficinasConfiguradas,
+    };
+
+    salvarCache(chaveCache, tabela);
+    return tabela;
+  }
+
+  /**
+   * Agrega oficinas, critérios, escala, origem, comentários, resumo e assiduidade
+   * a partir da tabela bruta, filtrando os registros pelo período quando válido.
+   *
+   * @param {TabelaBrutaForms} tabela
+   * @param {{ dataInicial?: string, dataFinal?: string }} [periodo]
+   * @returns {DadosForms}
+   */
+  function agregarDados(tabela, periodo = {}) {
+    const { cabecalhos, registros, oficinasConfiguradas } = tabela;
+    const dataInicialBruta = periodo.dataInicial ?? '';
+    const dataFinalBruta = periodo.dataFinal ?? '';
+    const periodoValido = validarPeriodo(dataInicialBruta, dataFinalBruta).valido;
+    const dataInicial = periodoValido && ehDataIsoValida(dataInicialBruta) ? dataInicialBruta : '';
+    const dataFinal = periodoValido && ehDataIsoValida(dataFinalBruta) ? dataFinalBruta : '';
+    const filtroAtivo = Boolean(dataInicial || dataFinal);
 
     const colunasConhecidas = mapearColunasConhecidas(cabecalhos);
     const { colunasCriterio, escala } = detectarCriteriosEEscala(
@@ -804,6 +942,17 @@
     );
     const nomesCriterios = colunasCriterio.map((c) => c.nome);
     const tamanhoEscala = Math.max(1, escala.max - escala.min + 1);
+
+    const obterDataRegistro = (reg) => {
+      if (colunasConhecidas.dataOficina) {
+        const valorOficina = String(reg[colunasConhecidas.dataOficina] ?? '').trim();
+        if (valorOficina !== '') return parseDataPlanilha(valorOficina);
+      }
+      if (colunasConhecidas.dataHora) {
+        return parseDataPlanilha(reg[colunasConhecidas.dataHora]);
+      }
+      return null;
+    };
 
     const obterOficinaDoRegistro = (reg) => {
       if (colunasConhecidas.oficina) {
@@ -817,12 +966,36 @@
       ]).trim();
     };
 
-    const nomesOficinasRespostas = registros.map(obterOficinaDoRegistro).filter(Boolean);
+    /** @type {Map<string, string>} nome em minúsculas -> nome como escrito */
+    const nomesParticipantes = new Map();
+    if (colunasConhecidas.nome) {
+      for (const reg of registros) {
+        const nome = String(reg[colunasConhecidas.nome] ?? '').trim();
+        if (nome && !nomesParticipantes.has(nome.toLowerCase())) {
+          nomesParticipantes.set(nome.toLowerCase(), nome);
+        }
+      }
+    }
+
+    const nomesOficinasTodasRespostas = registros.map(obterOficinaDoRegistro).filter(Boolean);
     const mapaOficinas = construirMapaOficinas(
-      [...oficinasConfiguradas, ...nomesOficinasRespostas],
+      [...oficinasConfiguradas, ...nomesOficinasTodasRespostas],
       nomesCriterios,
       tamanhoEscala
     );
+    const todasOficinas = Array.from(mapaOficinas.values())
+      .sort((a, b) => a.id - b.id)
+      .map((o) => o.nome);
+
+    const registrosAtivos = filtroAtivo
+      ? registros.filter((reg) => {
+          const dataReg = obterDataRegistro(reg);
+          if (!dataReg) return false;
+          if (dataInicial && dataReg < dataInicial) return false;
+          if (dataFinal && dataReg > dataFinal) return false;
+          return true;
+        })
+      : registros;
 
     const contagemOrigem = {
       WhatsApp: 0,
@@ -833,18 +1006,9 @@
 
     const comentarios = [];
     const participantesIdentificados = new Set();
-    /** @type {Map<string, string>} nome em minúsculas -> nome como escrito */
-    const nomesParticipantes = new Map();
     let possuiCampoIdentificacao = false;
 
-    registros.forEach((reg, index) => {
-      if (colunasConhecidas.nome) {
-        const nome = String(reg[colunasConhecidas.nome] ?? '').trim();
-        if (nome && !nomesParticipantes.has(nome.toLowerCase())) {
-          nomesParticipantes.set(nome.toLowerCase(), nome);
-        }
-      }
-
+    registrosAtivos.forEach((reg, index) => {
       const idAluno =
         (colunasConhecidas.nome ? String(reg[colunasConhecidas.nome] ?? '').trim() : '') ||
         obterValorPorPalavraChave(reg, [
@@ -911,8 +1075,13 @@
       }
     });
 
+    const oficinasBrutas = Array.from(mapaOficinas.values());
+    const oficinasVisiveis = filtroAtivo
+      ? oficinasBrutas.filter((o) => o.respostas > 0)
+      : oficinasBrutas;
+
     /** @type {Avaliacao[]} */
-    const oficinas = Array.from(mapaOficinas.values())
+    const oficinas = oficinasVisiveis
       .sort((a, b) => a.id - b.id)
       .map((o) => ({
         id: o.id,
@@ -933,7 +1102,7 @@
 
     const totalParticipantes = possuiCampoIdentificacao
       ? participantesIdentificados.size
-      : registros.length;
+      : registrosAtivos.length;
 
     /** @type {Avaliacao[]} */
     const filtrosAvaliacao = [
@@ -959,7 +1128,7 @@
       : maxParticipantesNumaOficina;
 
     const totalOficinas = oficinas.length;
-    const totalRespostasComOficina = Array.from(mapaOficinas.values()).reduce(
+    const totalRespostasComOficina = oficinasVisiveis.reduce(
       (acc, o) => acc + o.respostas,
       0
     );
@@ -980,8 +1149,7 @@
       assiduidade: assiduidadeCalculada,
     };
 
-    /** @type {DadosForms} */
-    const resultado = {
+    return {
       resumo,
       origemParticipantes,
       criterios: nomesCriterios,
@@ -991,11 +1159,8 @@
       nomesParticipantes: Array.from(nomesParticipantes.values()).sort((a, b) =>
         a.localeCompare(b, 'pt-BR')
       ),
+      todasOficinas,
     };
-
-    salvarCache(chaveCache, resultado);
-
-    return resultado;
   }
 
   // ===== services/comentariosBolsistaService.js =====
@@ -1159,42 +1324,82 @@
   const SHEET_CSV_URL = window.APP_CONFIG?.sheetCsvUrl || DEFAULT_SHEET_CSV_URL;
   const OFICINAS_CSV_URL = window.APP_CONFIG?.oficinasCsvUrl || '';
 
-  const DATA_OFICINA_STORAGE_KEY = 'ufc-comunidade:data-oficina';
+  const DATA_INICIAL_STORAGE_KEY = 'ufc-comunidade:data-inicial';
+  const DATA_FINAL_STORAGE_KEY = 'ufc-comunidade:data-final';
+  const DATA_OFICINA_LEGACY_STORAGE_KEY = 'ufc-comunidade:data-oficina';
 
-  function lerDataOficina() {
+  /**
+   * Salva ou remove uma data no localStorage. Datas inválidas ou vazias são removidas.
+   *
+   * @param {string} chave
+   * @param {string} valor
+   */
+  function salvarDataStorage(chave, valor) {
     try {
-      return window.localStorage.getItem(DATA_OFICINA_STORAGE_KEY) ?? '';
-    } catch (erro) {
-      console.error('Não foi possível recuperar a data da oficina salva:', erro);
-      return '';
-    }
-  }
-
-  function salvarDataOficina(dataOficina) {
-    try {
-      if (dataOficina) {
-        window.localStorage.setItem(DATA_OFICINA_STORAGE_KEY, dataOficina);
+      if (valor && ehDataIsoValida(valor)) {
+        window.localStorage.setItem(chave, valor);
       } else {
-        window.localStorage.removeItem(DATA_OFICINA_STORAGE_KEY);
+        window.localStorage.removeItem(chave);
       }
     } catch (erro) {
-      console.error('Não foi possível salvar a data da oficina:', erro);
+      console.error('Não foi possível salvar a data do período:', erro);
     }
   }
 
   /**
-   * Gerencia o estado do painel (dados da planilha, filtros de oficina e critério, data da oficina)
+   * Lê as datas inicial e final salvas e migra a chave legada `ufc-comunidade:data-oficina`
+   * para `ufc-comunidade:data-inicial`, removendo a chave antiga.
+   *
+   * @returns {{ dataInicial: string, dataFinal: string }}
+   */
+  function lerPeriodoSalvo() {
+    try {
+      const legado = window.localStorage.getItem(DATA_OFICINA_LEGACY_STORAGE_KEY);
+      let dataInicial = window.localStorage.getItem(DATA_INICIAL_STORAGE_KEY) ?? '';
+      let dataFinal = window.localStorage.getItem(DATA_FINAL_STORAGE_KEY) ?? '';
+
+      if (legado !== null) {
+        if (!dataInicial && ehDataIsoValida(legado)) {
+          dataInicial = legado;
+          window.localStorage.setItem(DATA_INICIAL_STORAGE_KEY, legado);
+        }
+        window.localStorage.removeItem(DATA_OFICINA_LEGACY_STORAGE_KEY);
+      }
+
+      if (dataInicial && !ehDataIsoValida(dataInicial)) {
+        dataInicial = '';
+        window.localStorage.removeItem(DATA_INICIAL_STORAGE_KEY);
+      }
+      if (dataFinal && !ehDataIsoValida(dataFinal)) {
+        dataFinal = '';
+        window.localStorage.removeItem(DATA_FINAL_STORAGE_KEY);
+      }
+
+      return { dataInicial, dataFinal };
+    } catch (erro) {
+      console.error('Não foi possível recuperar o período salvo:', erro);
+      return { dataInicial: '', dataFinal: '' };
+    }
+  }
+
+  /**
+   * Gerencia o estado do painel (tabela bruta, filtros de oficina, critério e período)
    * e notifica `aoMudar` sempre que houver atualização.
    *
    * @param {() => void} aoMudar
    */
   function useDashboardData(aoMudar) {
+    const periodoInicial = lerPeriodoSalvo();
+
     const estado = {
       /** @type {Avaliacao['id']} */
       filtro: 'geral',
       /** @type {string} */
       criterio: CRITERIO_TODOS,
-      dataOficina: lerDataOficina(),
+      dataInicial: periodoInicial.dataInicial,
+      dataFinal: periodoInicial.dataFinal,
+      /** @type {TabelaBrutaForms | null} */
+      tabelaBruta: null,
       /** @type {Record<string, number>} */
       participantesPorFiltro: {},
       dados: {
@@ -1205,17 +1410,48 @@
         filtrosAvaliacao: dadosDashboardPadrao.filtrosAvaliacao,
         comentarios: dadosDashboardPadrao.comentarios,
         nomesParticipantes: dadosDashboardPadrao.nomesParticipantes,
+        todasOficinas: dadosDashboardPadrao.todasOficinas,
       },
       carregando: true,
       /** @type {string | null} */
       erroConexao: null,
     };
 
-    salvarDataOficina(estado.dataOficina);
-
     function definirEstado(parcial) {
       Object.assign(estado, parcial);
       aoMudar();
+    }
+
+    /**
+     * Recalcula os dados agregados em memória sem refazer fetch da planilha.
+     *
+     * @param {TabelaBrutaForms | null} tabela
+     * @param {string} dataInicial
+     * @param {string} dataFinal
+     */
+    function recalcularDados(tabela, dataInicial, dataFinal) {
+      if (!tabela) {
+        return {
+          dados: estado.dados,
+          filtro: estado.filtro,
+          participantesPorFiltro: estado.participantesPorFiltro,
+        };
+      }
+
+      const validacao = validarPeriodo(dataInicial, dataFinal);
+      const periodoAplicado = validacao.valido
+        ? { dataInicial, dataFinal }
+        : { dataInicial: '', dataFinal: '' };
+      const novosDados = agregarDados(tabela, periodoAplicado);
+      const filtroValido = novosDados.filtrosAvaliacao.some((f) => f.id === estado.filtro)
+        ? estado.filtro
+        : 'geral';
+
+      return {
+        dados: novosDados,
+        filtro: filtroValido,
+        participantesPorFiltro: {},
+      };
     }
 
     /** @param {Avaliacao['id']} filtro */
@@ -1228,22 +1464,39 @@
       definirEstado({ criterio });
     }
 
-    /** @param {string} dataOficina */
-    function setDataOficina(dataOficina) {
-      salvarDataOficina(dataOficina);
-      definirEstado({ dataOficina });
+    /** @param {string} dataInicial */
+    function setDataInicial(dataInicial) {
+      salvarDataStorage(DATA_INICIAL_STORAGE_KEY, dataInicial);
+      const recalculado = recalcularDados(estado.tabelaBruta, dataInicial, estado.dataFinal);
+      definirEstado({ dataInicial, ...recalculado });
+    }
+
+    /** @param {string} dataFinal */
+    function setDataFinal(dataFinal) {
+      salvarDataStorage(DATA_FINAL_STORAGE_KEY, dataFinal);
+      const recalculado = recalcularDados(estado.tabelaBruta, estado.dataInicial, dataFinal);
+      definirEstado({ dataFinal, ...recalculado });
+    }
+
+    function limparPeriodo() {
+      salvarDataStorage(DATA_INICIAL_STORAGE_KEY, '');
+      salvarDataStorage(DATA_FINAL_STORAGE_KEY, '');
+      const recalculado = recalcularDados(estado.tabelaBruta, '', '');
+      definirEstado({ dataInicial: '', dataFinal: '', ...recalculado });
     }
 
     function carregarDados(ignorarCache = false) {
       definirEstado({ carregando: true });
-      buscarDadosDoForms(SHEET_CSV_URL, ignorarCache, OFICINAS_CSV_URL)
-        .then((dadosPlanilha) => {
+      buscarTabelaBruta(SHEET_CSV_URL, ignorarCache, OFICINAS_CSV_URL)
+        .then((tabelaBruta) => {
+          const recalculado = recalcularDados(
+            tabelaBruta,
+            estado.dataInicial,
+            estado.dataFinal
+          );
           definirEstado({
-            dados: dadosPlanilha,
-            participantesPorFiltro: {
-              ...estado.participantesPorFiltro,
-              geral: dadosPlanilha.resumo.participantes,
-            },
+            tabelaBruta,
+            ...recalculado,
             erroConexao: null,
           });
         })
@@ -1278,10 +1531,12 @@
     }
 
     function obterEstado() {
-      const { dataOficina, participantesPorFiltro, carregando, erroConexao } = estado;
+      const { dataInicial, dataFinal, participantesPorFiltro, carregando, erroConexao } = estado;
       const { resumo, origemParticipantes, criterios, escala, filtrosAvaliacao, comentarios } =
         estado.dados;
       const nomesParticipantes = estado.dados.nomesParticipantes ?? [];
+      const todasOficinas = estado.dados.todasOficinas ?? [];
+      const validacaoPeriodo = validarPeriodo(dataInicial, dataFinal);
 
       const selecionado =
         filtrosAvaliacao.find((f) => f.id === estado.filtro) ?? filtrosAvaliacao[0];
@@ -1342,7 +1597,9 @@
         tituloGrafico,
         escala,
         notasSelecionadas,
-        dataOficina,
+        dataInicial,
+        dataFinal,
+        erroPeriodo: validacaoPeriodo.erro,
         carregando,
         erroConexao,
         resumo,
@@ -1357,6 +1614,7 @@
         nivel,
         comentariosFiltrados,
         nomesParticipantes,
+        todasOficinas,
         maxHorizontal,
         passoHorizontal,
         maxVertical,
@@ -1369,7 +1627,9 @@
       iniciar,
       setFiltro,
       setCriterio,
-      setDataOficina,
+      setDataInicial,
+      setDataFinal,
+      limparPeriodo,
       recarregarDados,
       atualizarParticipantesFiltro,
     };
@@ -1380,24 +1640,42 @@
   const anoAtual = new Date().getFullYear();
 
   /**
-   * Cabeçalho do painel: título, botão "Atualizar dados" e seletor da data da oficina.
+   * Cabeçalho do painel: título, botão "Atualizar dados" e seletor de período das oficinas.
    *
    * @param {object} props
    * @param {string} props.titulo
-   * @param {string} props.dataOficina
-   * @param {(data: string) => void} props.onDataOficinaChange
+   * @param {string} props.dataInicial
+   * @param {string} props.dataFinal
+   * @param {string} [props.erroPeriodo]
+   * @param {(data: string) => void} props.onDataInicialChange
+   * @param {(data: string) => void} props.onDataFinalChange
+   * @param {() => void} [props.onLimparPeriodo]
    * @param {() => void} [props.onRecarregar]
    * @param {boolean} [props.carregando]
    */
   function Header({
     titulo,
-    dataOficina,
-    onDataOficinaChange,
+    dataInicial,
+    dataFinal,
+    erroPeriodo = '',
+    onDataInicialChange,
+    onDataFinalChange,
+    onLimparPeriodo,
     onRecarregar,
     carregando = false,
   }) {
-    const [ano = '', mes = '', dia = ''] = dataOficina.split('-');
-    const partes = { ano, mes, dia };
+    /** @param {string} iso */
+    function quebrarData(iso) {
+      const [ano = '', mes = '', dia = ''] = (iso || '').split('-');
+      return { ano, mes, dia };
+    }
+
+    const partes = {
+      inicial: quebrarData(dataInicial),
+      final: quebrarData(dataFinal),
+    };
+    /** @type {{ inicial: Record<string, HTMLSelectElement>, final: Record<string, HTMLSelectElement> }} */
+    const selects = { inicial: {}, final: {} };
 
     const header = document.createElement('header');
     header.className = 'header';
@@ -1419,13 +1697,75 @@
       topo.append(botao);
     }
 
+    const periodoWrap = document.createElement('div');
+    periodoWrap.className = 'data-oficina';
+    periodoWrap.setAttribute('role', 'group');
+    periodoWrap.setAttribute('aria-labelledby', 'titulo-periodo-oficinas');
+
+    const periodoTopo = document.createElement('div');
+    periodoTopo.className = 'data-oficina-topo';
+
+    const spanData = document.createElement('span');
+    spanData.id = 'titulo-periodo-oficinas';
+    spanData.textContent = 'Período das oficinas';
+
+    const botaoLimpar = document.createElement('button');
+    botaoLimpar.type = 'button';
+    botaoLimpar.className = 'filtro-btn data-limpar';
+    botaoLimpar.textContent = 'Limpar período';
+
+    periodoTopo.append(spanData, botaoLimpar);
+
+    const erroEl = document.createElement('p');
+    erroEl.className = 'data-erro';
+    erroEl.setAttribute('role', 'status');
+    erroEl.setAttribute('aria-live', 'polite');
+
     /**
+     * Verifica combinações impossíveis mesmo quando o ano ainda não foi selecionado (ex.: 31/02).
+     * @param {{ ano: string, mes: string, dia: string }} g
+     */
+    function ehGrupoInvalidoLocal(g) {
+      if (!g.dia || !g.mes) return false;
+      const anoRef = g.ano ? Number(g.ano) : 2024;
+      return !ehDataCalendarioValida(anoRef, Number(g.mes), Number(g.dia));
+    }
+
+    function obterErroLocal() {
+      const inicialInvalida = ehGrupoInvalidoLocal(partes.inicial);
+      const finalInvalida = ehGrupoInvalidoLocal(partes.final);
+      if (inicialInvalida && finalInvalida) return 'Data inicial e data final inválidas.';
+      if (inicialInvalida) return 'Data inicial inválida.';
+      if (finalInvalida) return 'Data final inválida.';
+
+      const isoInicial =
+        partes.inicial.ano && partes.inicial.mes && partes.inicial.dia
+          ? `${partes.inicial.ano}-${partes.inicial.mes}-${partes.inicial.dia}`
+          : '';
+      const isoFinal =
+        partes.final.ano && partes.final.mes && partes.final.dia
+          ? `${partes.final.ano}-${partes.final.mes}-${partes.final.dia}`
+          : '';
+      return validarPeriodo(isoInicial, isoFinal).erro;
+    }
+
+    function atualizarControlesPeriodo(erroExterno = '') {
+      const temSelecao =
+        Object.values(partes.inicial).some(Boolean) || Object.values(partes.final).some(Boolean);
+      botaoLimpar.disabled = !temSelecao;
+      erroEl.textContent = erroExterno || obterErroLocal();
+    }
+
+    /**
+     * Cria um select de dia, mês ou ano para um dos grupos do período.
+     *
+     * @param {'inicial' | 'final'} grupo
      * @param {'ano' | 'mes' | 'dia'} parte
      * @param {string} rotulo
      * @param {string} textoVazio
      * @param {Array<[string, string | number]>} opcoes
      */
-    function criarSelect(parte, rotulo, textoVazio, opcoes) {
+    function criarSelect(grupo, parte, rotulo, textoVazio, opcoes) {
       const select = document.createElement('select');
       select.setAttribute('aria-label', rotulo);
 
@@ -1441,18 +1781,19 @@
         select.append(opt);
       }
 
-      select.value = partes[parte];
+      select.value = partes[grupo][parte];
       if (select.selectedIndex === -1) select.selectedIndex = 0;
 
       select.addEventListener('change', () => {
-        partes[parte] = select.value;
-        onDataOficinaChange(
-          partes.ano && partes.mes && partes.dia
-            ? `${partes.ano}-${partes.mes}-${partes.dia}`
-            : ''
-        );
+        const g = partes[grupo];
+        g[parte] = select.value;
+        const dataIso = g.ano && g.mes && g.dia ? `${g.ano}-${g.mes}-${g.dia}` : '';
+        if (grupo === 'inicial') onDataInicialChange(dataIso);
+        else onDataFinalChange(dataIso);
+        atualizarControlesPeriodo();
       });
 
+      selects[grupo][parte] = select;
       return select;
     }
 
@@ -1463,30 +1804,65 @@
       return [valor, valor];
     });
 
-    const labelData = document.createElement('label');
-    labelData.className = 'data-oficina';
+    /**
+     * @param {'inicial' | 'final'} grupo
+     * @param {string} textoRotulo
+     * @param {string} sufixoAria
+     */
+    function criarLinhaData(grupo, textoRotulo, sufixoAria) {
+      const linha = document.createElement('div');
+      linha.className = 'data-linha';
+      linha.setAttribute('role', 'group');
+      linha.setAttribute('aria-label', textoRotulo);
 
-    const spanData = document.createElement('span');
-    spanData.textContent = 'Data da oficina';
+      const rotulo = document.createElement('span');
+      rotulo.className = 'data-rotulo';
+      rotulo.textContent = textoRotulo;
 
-    const selectsWrap = document.createElement('div');
-    selectsWrap.className = 'data-selects';
-    selectsWrap.append(
-      criarSelect('dia', 'Dia da oficina', 'Dia', dias),
-      criarSelect('mes', 'Mês da oficina', 'Mês', meses),
-      criarSelect('ano', 'Ano da oficina', 'Ano', anos)
+      linha.append(
+        rotulo,
+        criarSelect(grupo, 'dia', `Dia da ${sufixoAria}`, 'Dia', dias),
+        criarSelect(grupo, 'mes', `Mês da ${sufixoAria}`, 'Mês', meses),
+        criarSelect(grupo, 'ano', `Ano da ${sufixoAria}`, 'Ano', anos)
+      );
+      return linha;
+    }
+
+    const periodoSelects = document.createElement('div');
+    periodoSelects.className = 'data-periodo';
+    periodoSelects.append(
+      criarLinhaData('inicial', 'Data inicial', 'data inicial'),
+      criarLinhaData('final', 'Data final', 'data final')
     );
 
-    labelData.append(spanData, selectsWrap);
-    header.append(topo, labelData);
+    botaoLimpar.addEventListener('click', () => {
+      for (const grupo of /** @type {const} */ (['inicial', 'final'])) {
+        partes[grupo] = { ano: '', mes: '', dia: '' };
+        for (const select of Object.values(selects[grupo])) {
+          select.value = '';
+        }
+      }
+      if (onLimparPeriodo) {
+        onLimparPeriodo();
+      } else {
+        onDataInicialChange('');
+        onDataFinalChange('');
+      }
+      atualizarControlesPeriodo();
+    });
 
-    header.atualizar = ({ carregando: estaCarregando }) => {
-      if (!botao) return;
-      botao.disabled = estaCarregando;
-      botao.textContent = estaCarregando ? 'Atualizando...' : 'Atualizar dados';
+    periodoWrap.append(periodoTopo, periodoSelects, erroEl);
+    header.append(topo, periodoWrap);
+
+    header.atualizar = ({ carregando: estaCarregando, erroPeriodo: novoErroPeriodo = '' }) => {
+      if (botao) {
+        botao.disabled = estaCarregando;
+        botao.textContent = estaCarregando ? 'Atualizando...' : 'Atualizar dados';
+      }
+      atualizarControlesPeriodo(novoErroPeriodo);
     };
 
-    header.atualizar({ carregando });
+    header.atualizar({ carregando, erroPeriodo });
     return header;
   }
 
@@ -2267,8 +2643,12 @@
 
     const header = Header({
       titulo: 'UFC e a Comunidade',
-      dataOficina: estado.dataOficina,
-      onDataOficinaChange: dashboard.setDataOficina,
+      dataInicial: estado.dataInicial,
+      dataFinal: estado.dataFinal,
+      erroPeriodo: estado.erroPeriodo,
+      onDataInicialChange: dashboard.setDataInicial,
+      onDataFinalChange: dashboard.setDataFinal,
+      onLimparPeriodo: dashboard.limparPeriodo,
       onRecarregar: dashboard.recarregarDados,
       carregando: estado.carregando,
     });
@@ -2347,7 +2727,7 @@
     function renderizarDashboard() {
       const e = dashboard.obterEstado();
 
-      header.atualizar({ carregando: e.carregando });
+      header.atualizar({ carregando: e.carregando, erroPeriodo: e.erroPeriodo });
 
       if (e.erroConexao) avisoErro.textContent = `Não foi possível carregar a planilha: ${e.erroConexao}`;
       alternarAviso(avisoErro, Boolean(e.erroConexao), statsWrap);
@@ -2462,11 +2842,13 @@
     botaoAdicionar.addEventListener('click', () => formulario.abrir());
     botaoAtualizar.addEventListener('click', () => comentarios.carregar());
 
-    /** Oficinas e nomes vêm das respostas do formulário (já carregadas pelo painel). */
+    /** Oficinas e nomes vêm das respostas completas do formulário (sem filtro de período). */
     function opcoesDoPainel() {
       const e = painel.obterEstado();
       return {
-        oficinas: e.filtrosAvaliacao.filter((f) => f.id !== 'geral').map((f) => f.nome),
+        oficinas: e.todasOficinas?.length
+          ? e.todasOficinas
+          : e.filtrosAvaliacao.filter((f) => f.id !== 'geral').map((f) => f.nome),
         nomes: e.nomesParticipantes ?? [],
       };
     }
