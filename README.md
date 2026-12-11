@@ -32,12 +32,10 @@ O sistema permite o cruzamento de informações em tempo real e fornece acesso a
 
 ```text
 ├── public/
-│   ├── index.html        # Único HTML (views #dashboard e #participantes + sprite SVG inline)
+│   ├── index.html        # Único HTML (views #dashboard e #participantes + favicon embutido)
 │   ├── style.css         # Único CSS (variables → dashboard → participantes)
-│   ├── app.js            # Único JS (data → utils → services → hooks → components → views/rotas)
-│   └── favicon.svg       # Ícone da aplicação
-├── apps-script/
-│   └── Codigo.gs         # Apps Script que grava os comentários dos bolsistas na planilha
+│   └── app.js            # Único JS (data → utils → services → hooks → components → views/rotas)
+├── Codigo.gs             # Apps Script que grava os comentários dos bolsistas na planilha
 ├── server.js             # Servidor Express, /config.js, API /api/comentarios e redirecionamento legado
 ├── .env                  # Variáveis de ambiente (NUNCA versionar)
 ├── .env.example          # Modelo do .env
@@ -97,7 +95,7 @@ Navegador ──▶ server.js /api/comentarios ──(token secreto)──▶ Ap
 ### Configuração (uma única vez)
 
 1. Abra a planilha de respostas → **Extensões → Apps Script**.
-2. Apague o conteúdo do editor, cole o arquivo `apps-script/Codigo.gs` e salve.
+2. Apague o conteúdo do editor, cole o arquivo `Codigo.gs` e salve.
 3. Gere um token aleatório: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
 4. No Apps Script: **Configurações do projeto (⚙️) → Propriedades do script → Adicionar propriedade**: nome `API_TOKEN`, valor = o token gerado.
 5. No editor, selecione a função `configurarAba` e clique em **Executar** para autorizar o acesso e criar a aba.
@@ -113,6 +111,16 @@ Navegador ──▶ server.js /api/comentarios ──(token secreto)──▶ Ap
 - Sirva o site apenas por **HTTPS**.
 - Se o token vazar, troque `API_TOKEN` no Apps Script e `APPS_SCRIPT_TOKEN` no servidor.
 - A planilha contém nomes de participantes: mantenha o compartilhamento restrito à equipe (LGPD).
+
+## 📅 Filtro por período
+
+No topo do painel, o bloco **Período das oficinas** permite filtrar as métricas, gráficos e comentários por intervalo de datas usando os seletores de **Data inicial** e **Data final**:
+
+- **Ativação por data completa:** cada data só entra no filtro quando **Dia, Mês e Ano** estão preenchidos. Preencher apenas a **Data inicial** filtra *a partir de*; preencher apenas a **Data final** filtra *até*; deixar ambas vazias exibe todos os registros (comportamento padrão).
+- **Coluna e formatos aceitos:** o filtro prioriza a coluna específica `Data da oficina` (quando existir) e, caso contrário, usa o `Carimbo de data/hora` do Google Forms. São aceitos os formatos `dd/mm/aaaa`, `dd/mm/aaaa hh:mm:ss` e `aaaa-mm-dd`, comparando apenas a data de forma inclusiva (`inicial <= data <= final`). Registros sem data válida ficam de fora enquanto houver filtro ativo.
+- **Oficinas e validação:** com o filtro ativo, os botões de oficina exibem apenas as oficinas com respostas no período (voltando para *Notas gerais* se a oficina selecionada não tiver registros). Datas inexistentes (como `31/02`) ou períodos invertidos (`Data inicial > Data final`) exibem um aviso acessível (`aria-live="polite"`) sem aplicar o filtro.
+- **Cache e persistência:** as datas válidas são salvas no `localStorage` (`ufc-comunidade:data-inicial` e `ufc-comunidade:data-final`, com migração automática da chave legada `ufc-comunidade:data-oficina`). A mudança de período recalcula os dados em memória a partir da tabela bruta em cache, sem refazer requisições à planilha; o botão **"Limpar período"** zera as duas datas e **"Atualizar dados"** força uma nova busca.
+- **Escopo:** os nomes sugeridos (`nomesParticipantes`) e os comentários dos bolsistas na página `#participantes` (`/api/comentarios`) não são filtrados pelo período.
 
 ## 👩‍🏫 Como adicionar oficinas e critérios
 
